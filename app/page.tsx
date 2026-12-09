@@ -2,6 +2,8 @@
 
 import React, { useCallback, useRef, useState } from "react";
 import CameraViewfinder, { type LiveVoiceCue } from "@/components/CameraViewfinder";
+import FeedbackCard from "@/components/FeedbackCard";
+import PolishShotBar from "@/components/PolishShotBar";
 import type { CoachingFeedback } from "@/lib/prompts";
 
 interface SamplePhoto {
@@ -298,6 +300,9 @@ export default function Home() {
   const inspectedAttempt =
     sessionHistory.find((a) => a.id === selectedAttemptId) ?? null;
 
+  const activePhotoSrc =
+    inspectedAttempt?.thumbnailUrl ?? compressed?.dataUrl ?? null;
+
   const firstScore = sessionHistory[0]?.feedback.composition_score;
   const latestScore =
     sessionHistory[sessionHistory.length - 1]?.feedback.composition_score;
@@ -345,7 +350,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            STUDIO V5.3 • IN-MEMORY ONLY
+            STUDIO V5.4 • IN-MEMORY ONLY
           </span>
         </div>
       </header>
@@ -647,6 +652,18 @@ export default function Home() {
                       </p>
                     </div>
                   </div>
+
+                  {/* Post-Rating External Photo Editor Handoff */}
+                  {activePhotoSrc && <PolishShotBar imageSrc={activePhotoSrc} />}
+
+                  {/* In-Memory User Feedback & Impact Rating Card */}
+                  {sessionHistory.length > 0 && (
+                    <FeedbackCard
+                      firstScore={firstScore}
+                      latestScore={latestScore}
+                      attemptCount={sessionHistory.length}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="flex h-full min-h-[380px] flex-col items-center justify-center text-center px-4">

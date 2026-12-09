@@ -12,6 +12,7 @@ import {
   processInspoPhoto,
   type ProcessedInspo,
 } from "@/lib/edgeGhost";
+import PolishShotBar from "@/components/PolishShotBar";
 
 interface InspoSearchItem {
   id: string;
@@ -1428,6 +1429,7 @@ export default function CameraViewfinder({
                     ×
                   </button>
                 </div>
+                <PolishShotBar imageSrc={capturedShot.fullDataUrl} compact />
               </div>
             )}
 

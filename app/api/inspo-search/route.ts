@@ -20,12 +20,72 @@ interface WikimediaPage {
 }
 
 const VALID_IMAGE_EXT_RE = /\.(jpe?g|png|webp)(\?|$)/i;
-const ICON_OR_GRAPHIC_RE = /(icon|logo|symbol|diagram|map|flag|chart|svg)/i;
+const NON_PERSON_TITLE_RE =
+  /(icon|logo|symbol|diagram|map|flag|chart|svg|menu|plate|dish|latte|espresso|cup|building|facade|exterior|floorplan|signage|advertisement)/i;
 
-async function refineSearchQuery(description: string): Promise<string> {
-  const cleaned = description.trim().slice(0, 200);
+function buildDeterministicQuery(
+  description: string,
+  subjectType: string,
+  setting: string,
+  vibe: string
+): string {
+  const base = description.trim().slice(0, 100);
+  const subjectKeyword =
+    /group/i.test(subjectType)
+      ? "friends group portrait"
+      : /couple|duo/i.test(subjectType)
+      ? "couple portrait"
+      : "person portrait";
+
+  const settingKeyword =
+    /indoors/i.test(setting)
+      ? "indoor"
+      : /outdoors/i.test(setting)
+      ? "outdoor"
+      : "";
+
+  const vibeKeyword = /candid/i.test(vibe)
+    ? "candid"
+    : /editorial/i.test(vibe)
+    ? "editorial"
+    : /cozy/i.test(vibe)
+    ? "cozy"
+    : /street/i.test(vibe)
+    ? "street"
+    : /formal/i.test(vibe)
+    ? "formal"
+    : "";
+
+  const hasPersonWord = /\b(person|portrait|woman|man|couple|group|friends|model|people|posing)\b/i.test(
+    base
+  );
+
+  return [
+    base,
+    hasPersonWord ? "" : subjectKeyword,
+    settingKeyword,
+    vibeKeyword,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function refineSearchQuery(
+  description: string,
+  subjectType: string,
+  setting: string,
+  vibe: string
+): Promise<string> {
+  const fallbackQuery = buildDeterministicQuery(
+    description,
+    subjectType,
+    setting,
+    vibe
+  );
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return cleaned;
+  if (!apiKey) return fallbackQuery;
 
   try {
     const ai = new GoogleGenAI({ apiKey });
@@ -36,26 +96,31 @@ async function refineSearchQuery(description: string): Promise<string> {
           role: "user",
           parts: [
             {
-              text: `Convert this photography inspiration description into a concise 2 to 4 word Wikimedia Commons photo search query (no quotes, no punctuation, English words only): "${cleaned}"`,
+              text: `Convert this photography inspiration request into a concise 3 to 5 word Wikimedia Commons search query that specifically finds REAL PEOPLE POSING (not empty rooms, food, or buildings).
+Description: "${description.trim().slice(0, 160)}"
+Subject: ${subjectType}
+Setting: ${setting}
+Vibe: ${vibe}
+Return ONLY the 3 to 5 English search words, no quotes or punctuation.`,
             },
           ],
         },
       ],
       config: {
         temperature: 0.2,
-        maxOutputTokens: 20,
+        maxOutputTokens: 24,
       },
     });
 
     const candidate = response.text?.replace(/["'\n\r.]/g, " ").trim();
-    if (candidate && candidate.length >= 2 && candidate.length <= 60) {
+    if (candidate && candidate.length >= 3 && candidate.length <= 70) {
       return candidate;
     }
   } catch {
-    // Fast fallback to raw user text if Gemini is busy or rate-limited
+    // Fast deterministic fallback if Gemini is busy or rate-limited
   }
 
-  return cleaned;
+  return fallbackQuery;
 }
 
 export async function POST(request: NextRequest) {
@@ -70,7 +135,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { description } = (body ?? {}) as { description?: unknown };
+    const { description, subjectType, setting, vibe } = (body ?? {}) as {
+      description?: unknown;
+      subjectType?: unknown;
+      setting?: unknown;
+      vibe?: unknown;
+    };
+
     if (typeof description !== "string" || description.trim().length < 2) {
       return NextResponse.json(
         { error: "Please enter a short description of the photo vibe." },
@@ -78,10 +149,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const searchQuery = await refineSearchQuery(description);
+    const resolvedSubject =
+      typeof subjectType === "string" && subjectType.trim()
+        ? subjectType.trim()
+        : "Individual / Solo";
+    const resolvedSetting =
+      typeof setting === "string" && setting.trim() ? setting.trim() : "Auto";
+    const resolvedVibe =
+      typeof vibe === "string" && vibe.trim() ? vibe.trim() : "Candid";
+
+    const searchQuery = await refineSearchQuery(
+      description,
+      resolvedSubject,
+      resolvedSetting,
+      resolvedVibe
+    );
+
     const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
       searchQuery + " filetype:bitmap"
-    )}&gsrlimit=12&prop=imageinfo&iiprop=url|size&iiurlwidth=600&format=json&origin=*`;
+    )}&gsrlimit=16&prop=imageinfo&iiprop=url|size&iiurlwidth=600&format=json&origin=*`;
 
     const wikiRes = await fetch(endpoint, {
       headers: {
@@ -110,7 +196,7 @@ export async function POST(request: NextRequest) {
       const thumbUrl = info?.thumburl;
       if (!thumbUrl) continue;
       if (!VALID_IMAGE_EXT_RE.test(thumbUrl)) continue;
-      if (ICON_OR_GRAPHIC_RE.test(page.title)) continue;
+      if (NON_PERSON_TITLE_RE.test(page.title)) continue;
 
       const cleanTitle = page.title
         .replace(/^File:/i, "")

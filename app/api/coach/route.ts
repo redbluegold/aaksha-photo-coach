@@ -45,7 +45,8 @@ async function analyzeWithModel(
   poseName?: string,
   inspoImageBase64?: string,
   previousVoiceCues?: string[],
-  isSelfieMode?: boolean
+  isSelfieMode?: boolean,
+  shootMode?: "portrait" | "group" | "selfie"
 ): Promise<CoachingFeedback> {
   const parts: Array<
     | { inlineData: { data: string; mimeType: string } }
@@ -73,7 +74,8 @@ async function analyzeWithModel(
       poseName,
       Boolean(inspoImageBase64),
       previousVoiceCues,
-      isSelfieMode
+      isSelfieMode,
+      shootMode
     ),
   });
 
@@ -132,6 +134,7 @@ export async function POST(request: NextRequest) {
       inspoImage,
       previousVoiceCues,
       isSelfieMode,
+      shootMode,
     } = (body ?? {}) as {
       imageBase64?: unknown;
       mimeType?: unknown;
@@ -139,9 +142,15 @@ export async function POST(request: NextRequest) {
       inspoImage?: unknown;
       previousVoiceCues?: unknown;
       isSelfieMode?: unknown;
+      shootMode?: unknown;
     };
 
-    const resolvedSelfieMode = isSelfieMode === true;
+    const resolvedShootMode: "portrait" | "group" | "selfie" | undefined =
+      shootMode === "portrait" || shootMode === "group" || shootMode === "selfie"
+        ? shootMode
+        : undefined;
+    const resolvedSelfieMode =
+      resolvedShootMode === "selfie" || isSelfieMode === true;
 
     const resolvedPreviousCues = Array.isArray(previousVoiceCues)
       ? previousVoiceCues
@@ -224,7 +233,8 @@ export async function POST(request: NextRequest) {
           resolvedPoseName,
           cleanInspoBase64,
           resolvedPreviousCues,
-          resolvedSelfieMode
+          resolvedSelfieMode,
+          resolvedShootMode
         );
         return NextResponse.json(
           { feedback, model_used: model },

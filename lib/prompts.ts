@@ -24,17 +24,24 @@ Rules you MUST follow:
 8. \`composition_score\` MUST be an integer from 1 to 10 (1 = major structural/lighting issues, 10 = publication-ready).
 9. When a target pose preset is provided, evaluate how closely the subject matches that pose silhouette and include 1 concrete physical micro-adjustment in \`pose_tip\` (and \`voice_cue\` if helpful) to lock it in.
 10. When TWO images are provided (first an Inspiration Reference photo, second the User's Current Shot), perform side-by-side reference matching: compare camera angle/focal distance, head tilt/gaze/shoulder/hand posture, and lighting direction/mood, and deliver one ultra-specific \`voice_cue\` telling the user how to move right now to match the inspiration shot.
-11. When Selfie Mode is active, tailor your coaching for front-camera selfies: check phone height (slightly above eye level), arm distance to avoid wide-angle close-up facial distortion, chin/jawline extension, and distracting background clutter behind the head.`;
+11. When Selfie Mode is active, tailor your coaching for front-camera selfies: check phone height (slightly above eye level), arm distance to avoid wide-angle close-up facial distortion, chin/jawline extension, and distracting background clutter behind the head.
+12. When Group Mode is active, coach multi-person composition: stagger head heights so faces aren't in a flat line, warn against wide-angle edge distortion (keep outer faces out of the outer 12% edges of the frame), and ensure no person is blocked or partially hidden.
+13. When Portrait Mode is active for a solo subject, focus on eye-level camera height, chin/jaw angle, shoulder tilt, and clean background separation.`;
 
 export function buildCoachUserPrompt(
   poseName?: string,
   hasInspoImage?: boolean,
   previousVoiceCues?: string[],
-  isSelfieMode?: boolean
+  isSelfieMode?: boolean,
+  shootMode?: "portrait" | "group" | "selfie"
 ): string {
-  const selfieBlock = isSelfieMode
-    ? `\n\nSELFIE MODE ACTIVE: The user is shooting a front-camera selfie. Prioritize phone height (slightly above eye level), arm extension to avoid wide-angle lens distortion, chin/jawline angle, and background clutter check.`
-    : "";
+  const effectiveMode = shootMode ?? (isSelfieMode ? "selfie" : "portrait");
+  const modeBlock =
+    effectiveMode === "selfie"
+      ? `\n\nSHOOT MODE: SELFIE. Prioritize phone height (slightly above eye level), arm extension to avoid wide-angle lens distortion, chin/jawline angle, and background clutter check.`
+      : effectiveMode === "group"
+      ? `\n\nSHOOT MODE: GROUP PHOTO. Prioritize staggered head heights, keeping outer faces out of the outer 12% edges to prevent wide-angle distortion, and ensuring nobody is blocked.`
+      : `\n\nSHOOT MODE: SOLO PORTRAIT. Prioritize eye-level alignment, chin/jaw angle, shoulder tilt, and background separation.`;
 
   const antiRepeatBlock =
     previousVoiceCues && previousVoiceCues.length > 0
@@ -53,13 +60,13 @@ Compare Image 2 against Image 1 and respond using the required JSON schema:
 2. In \`pose_tip\`: compare head tilt, gaze direction, shoulder slope, and hand/body posture vs. the Inspiration Reference and give exact adjustments.
 3. In \`lighting_status\`: compare lighting direction, contrast, and mood differences vs. the Inspiration Reference and how to match it.
 4. In \`voice_cue\`: give ONE ultra-specific spoken cue (under 12 words) telling the user how to move right now to match the inspiration shot.
-5. In \`what_works\`: name one element of the user's current shot that already aligns well with the reference.${selfieBlock}${antiRepeatBlock}`;
+5. In \`what_works\`: name one element of the user's current shot that already aligns well with the reference.${modeBlock}${antiRepeatBlock}`;
   }
 
   if (poseName && poseName.trim().length > 0) {
-    return `Analyze this photo and provide concrete, directional coaching following the required JSON schema. The user is actively trying to match the "${poseName.trim()}" pose guide silhouette—specifically assess how well they match that pose and give 1 concrete micro-adjustment to lock it in.${selfieBlock}${antiRepeatBlock}`;
+    return `Analyze this photo and provide concrete, directional coaching following the required JSON schema. The user is actively trying to match the "${poseName.trim()}" pose guide silhouette—specifically assess how well they match that pose and give 1 concrete micro-adjustment to lock it in.${modeBlock}${antiRepeatBlock}`;
   }
-  return `Analyze this photo and provide concrete, directional coaching following the required JSON schema.${selfieBlock}${antiRepeatBlock}`;
+  return `Analyze this photo and provide concrete, directional coaching following the required JSON schema.${modeBlock}${antiRepeatBlock}`;
 }
 
 export const AAKSHA_RESPONSE_SCHEMA: Schema = {

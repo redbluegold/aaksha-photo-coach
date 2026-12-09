@@ -1,10 +1,11 @@
-export type PoseCategory = "Portrait" | "Street" | "Seated" | "Creative";
+export type PoseCategory = "Portrait" | "Street" | "Seated" | "Creative" | "Group";
 
 export const POSE_CATEGORIES: PoseCategory[] = [
   "Portrait",
   "Street",
   "Seated",
   "Creative",
+  "Group",
 ];
 
 export interface PoseCrosshair {
@@ -342,6 +343,130 @@ export const POSE_PRESETS: PosePreset[] = [
       { x: 200, y: 133 },
       { x: 100, y: 267 },
       { x: 200, y: 267 },
+    ],
+  },
+  {
+    id: "duo-side-by-side",
+    name: "Duo Side-by-Side",
+    category: "Group",
+    tip: "Stagger head heights slightly and angle both torsos 20° inward toward the center.",
+    wireframePaths: [
+      // Left person (slightly taller)
+      "M 106 86 C 122 86, 132 100, 130 122 C 128 140, 118 150, 106 150 C 94 150, 84 140, 82 122 C 80 100, 90 86, 106 86 Z",
+      "M 92 150 L 66 174 L 62 294 L 58 380",
+      "M 120 150 L 146 176 L 148 294 L 146 380",
+      // Right person (slightly lower, angled inward)
+      "M 194 104 C 210 104, 220 118, 218 140 C 216 158, 206 168, 194 168 C 182 168, 172 158, 170 140 C 168 118, 178 104, 194 104 Z",
+      "M 180 168 L 154 192 L 152 302 L 154 380",
+      "M 208 168 L 234 190 L 238 302 L 242 380",
+    ],
+    guidePaths: [
+      "M 106 84 L 106 150",
+      "M 194 102 L 194 168",
+      "M 36 118 L 264 134",
+      "M 64 174 L 236 192",
+    ],
+    crosshairs: [
+      { x: 106, y: 118 },
+      { x: 194, y: 136 },
+    ],
+  },
+  {
+    id: "trio-triangle-v",
+    name: "Trio Triangle V-Shape",
+    category: "Group",
+    tip: "Center person slightly back or higher to form a balanced triangle; keep outer faces clear of frame edges.",
+    wireframePaths: [
+      // Center apex person
+      "M 150 66 C 164 66, 174 78, 172 98 C 170 114, 160 124, 150 124 C 140 124, 130 114, 128 98 C 126 78, 136 66, 150 66 Z",
+      "M 136 124 L 114 148 L 116 250",
+      "M 164 124 L 186 148 L 184 250",
+      // Left foreground person
+      "M 86 116 C 100 116, 110 128, 108 148 C 106 164, 96 174, 86 174 C 76 174, 66 164, 64 148 C 62 128, 72 116, 86 116 Z",
+      "M 72 174 L 48 198 L 44 378",
+      "M 100 174 L 122 198 L 124 378",
+      // Right foreground person
+      "M 214 116 C 228 116, 238 128, 236 148 C 234 164, 224 174, 214 174 C 204 174, 194 164, 192 148 C 190 128, 200 116, 214 116 Z",
+      "M 200 174 L 178 198 L 176 378",
+      "M 228 174 L 252 198 L 256 378",
+    ],
+    guidePaths: [
+      // Triangle formation guide
+      "M 150 96 L 86 146 L 214 146 Z",
+      "M 36 146 L 264 146",
+    ],
+    crosshairs: [
+      { x: 150, y: 96 },
+      { x: 86, y: 146 },
+      { x: 214, y: 146 },
+    ],
+  },
+  {
+    id: "squad-staggered-editorial",
+    name: "Squad Staggered Editorial",
+    category: "Group",
+    tip: "Vary all 4 head heights across upper and middle thirds; avoid a flat horizontal line-up.",
+    wireframePaths: [
+      // Person 1 (far left, mid-high)
+      "M 66 96 C 78 96, 86 106, 84 122 C 82 136, 74 144, 66 144 C 58 144, 50 136, 48 122 C 46 106, 54 96, 66 96 Z",
+      "M 54 144 L 38 168 L 36 374",
+      "M 78 144 L 94 168 L 92 374",
+      // Person 2 (inner left, highest)
+      "M 122 68 C 134 68, 142 78, 140 94 C 138 108, 130 116, 122 116 C 114 116, 106 108, 104 94 C 102 78, 110 68, 122 68 Z",
+      "M 110 116 L 94 140 L 94 374",
+      "M 134 116 L 150 140 L 148 374",
+      // Person 3 (inner right, lower)
+      "M 178 112 C 190 112, 198 122, 196 138 C 194 152, 186 160, 178 160 C 170 160, 162 152, 160 138 C 158 122, 166 112, 178 112 Z",
+      "M 166 160 L 150 184 L 150 374",
+      "M 190 160 L 206 184 L 206 374",
+      // Person 4 (far right, mid)
+      "M 234 86 C 246 86, 254 96, 252 112 C 250 126, 242 134, 234 134 C 226 134, 218 126, 216 112 C 214 96, 222 86, 234 86 Z",
+      "M 222 134 L 206 158 L 208 374",
+      "M 246 134 L 262 158 L 264 374",
+    ],
+    guidePaths: [
+      // Staggered zig-zag eyeline
+      "M 66 120 L 122 92 L 178 136 L 234 110",
+      "M 36 133 L 264 133",
+    ],
+    crosshairs: [
+      { x: 66, y: 120 },
+      { x: 122, y: 92 },
+      { x: 178, y: 136 },
+      { x: 234, y: 110 },
+    ],
+  },
+  {
+    id: "seated-standing-group",
+    name: "Seated + Standing Group",
+    category: "Group",
+    tip: "Keep 2 seated anchors in front and 2 standing anchors behind the gaps so nobody is blocked.",
+    wireframePaths: [
+      // Back row left (standing)
+      "M 110 66 C 122 66, 130 76, 128 92 C 126 106, 118 114, 110 114 C 102 114, 94 106, 92 92 C 90 76, 98 66, 110 66 Z",
+      "M 98 114 L 78 138 L 78 240",
+      "M 122 114 L 142 138 L 142 240",
+      // Back row right (standing)
+      "M 190 66 C 202 66, 210 76, 208 92 C 206 106, 198 114, 190 114 C 182 114, 174 106, 172 92 C 170 76, 178 66, 190 66 Z",
+      "M 178 114 L 158 138 L 158 240",
+      "M 202 114 L 222 138 L 222 240",
+      // Front row left (seated)
+      "M 84 164 C 96 164, 104 174, 102 190 C 100 204, 92 212, 84 212 C 76 212, 68 204, 66 190 C 64 174, 72 164, 84 164 Z",
+      "M 72 212 L 50 236 L 54 344 L 114 344 L 118 236 L 96 212",
+      // Front row right (seated)
+      "M 216 164 C 228 164, 236 174, 234 190 C 232 204, 224 212, 216 212 C 208 212, 200 204, 198 190 C 196 174, 204 164, 216 164 Z",
+      "M 204 212 L 182 236 L 186 344 L 246 344 L 250 236 L 228 212",
+    ],
+    guidePaths: [
+      "M 42 90 L 258 90",
+      "M 42 188 L 258 188",
+      "M 36 276 L 264 276",
+    ],
+    crosshairs: [
+      { x: 110, y: 90 },
+      { x: 190, y: 90 },
+      { x: 84, y: 188 },
+      { x: 216, y: 188 },
     ],
   },
 ];

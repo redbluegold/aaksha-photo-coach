@@ -12,7 +12,36 @@ import {
   processInspoPhoto,
   type ProcessedInspo,
 } from "@/lib/edgeGhost";
+import {
+  detectSubjectBounds,
+  stepGhostTransform,
+  type GhostTransformState,
+  type ShootMode,
+} from "@/lib/subjectTracker";
 import PolishShotBar from "@/components/PolishShotBar";
+
+type InspoSubjectType = "Individual / Solo" | "Couple / Duo" | "Group";
+type InspoSetting = "Auto" | "Indoors" | "Outdoors";
+type InspoVibe =
+  | "Candid"
+  | "Editorial"
+  | "Cozy / Aesthetic"
+  | "Street / Energetic"
+  | "Formal";
+
+const SUBJECT_TYPES: InspoSubjectType[] = [
+  "Individual / Solo",
+  "Couple / Duo",
+  "Group",
+];
+const SETTING_OPTIONS: InspoSetting[] = ["Auto", "Indoors", "Outdoors"];
+const VIBE_OPTIONS: InspoVibe[] = [
+  "Candid",
+  "Editorial",
+  "Cozy / Aesthetic",
+  "Street / Energetic",
+  "Formal",
+];
 
 interface InspoSearchItem {
   id: string;
@@ -51,7 +80,8 @@ interface CameraViewfinderProps {
     mimeType: string,
     poseName?: string,
     inspoImage?: string,
-    isSelfieMode?: boolean
+    isSelfieMode?: boolean,
+    shootMode?: ShootMode
   ) => Promise<void>;
   onSwitchToUpload: () => void;
 }
@@ -141,11 +171,20 @@ export default function CameraViewfinder({
   const lastSpokenCoachIdRef = useRef<number | null>(null);
   const countdownIntervalRef = useRef<number | null>(null);
   const inspoInputRef = useRef<HTMLInputElement | null>(null);
+  const trackerCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("user");
-  const [selfieMode, setSelfieMode] = useState(false);
+  const [shootMode, setShootMode] = useState<ShootMode>("portrait");
+  const [autoFitEnabled, setAutoFitEnabled] = useState(true);
+  const [ghostTransform, setGhostTransform] = useState<GhostTransformState>({
+    txPercent: 0,
+    tyPercent: 0,
+    scale: 1,
+    nudge: null,
+  });
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [mirrorSave, setMirrorSave] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
@@ -165,6 +204,10 @@ export default function CameraViewfinder({
   const [customInspo, setCustomInspo] = useState<ProcessedInspo | null>(null);
   const [isProcessingInspo, setIsProcessingInspo] = useState(false);
   const [inspoQuery, setInspoQuery] = useState("");
+  const [inspoSubjectType, setInspoSubjectType] =
+    useState<InspoSubjectType>("Individual / Solo");
+  const [inspoSetting, setInspoSetting] = useState<InspoSetting>("Auto");
+  const [inspoVibe, setInspoVibe] = useState<InspoVibe>("Candid");
   const [inspoResults, setInspoResults] = useState<InspoSearchItem[]>([]);
   const [isSearchingInspo, setIsSearchingInspo] = useState(false);
   const [inspoSearchError, setInspoSearchError] = useState<string | null>(null);
@@ -174,6 +217,7 @@ export default function CameraViewfinder({
   const [mirrorGhost, setMirrorGhost] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
+  const selfieMode = shootMode === "selfie";
   const activePose: PosePreset | null =
     POSE_PRESETS.find((p) => p.id === selectedPoseId) ?? null;
   const hasActiveGhost = Boolean(activePose || customInspo);
@@ -346,14 +390,65 @@ export default function CameraViewfinder({
     const utterance = new SpeechSynthesisUtterance(latestCue.text);
     utterance.rate = 1.02;
     utterance.pitch = 1.0;
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
     window.speechSynthesis.speak(utterance);
   }, [latestCue, voiceEnabled]);
+
+  // Real-time Auto-Fitting Ghost Overlay (~120ms sampling)
+  useEffect(() => {
+    if (!isCameraActive || !autoFitEnabled || !hasActiveGhost || ghostOpacity === 0) {
+      return;
+    }
+
+    if (!trackerCanvasRef.current) {
+      trackerCanvasRef.current = document.createElement("canvas");
+    }
+
+    let cancelled = false;
+    let busy = false;
+
+    const intervalId = window.setInterval(async () => {
+      if (cancelled || busy || !videoRef.current || !trackerCanvasRef.current) {
+        return;
+      }
+      busy = true;
+      try {
+        const bounds = await detectSubjectBounds(
+          videoRef.current,
+          trackerCanvasRef.current,
+          shootMode
+        );
+        if (!cancelled) {
+          setGhostTransform((prev) =>
+            stepGhostTransform(prev, bounds, shootMode, isMirroredPreview)
+          );
+        }
+      } finally {
+        busy = false;
+      }
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [
+    isCameraActive,
+    autoFitEnabled,
+    hasActiveGhost,
+    ghostOpacity,
+    shootMode,
+    isMirroredPreview,
+  ]);
 
   const handleToggleVoice = () => {
     setVoiceEnabled((prev) => {
       const next = !prev;
       if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
+        setIsSpeaking(false);
       }
       return next;
     });
@@ -363,26 +458,41 @@ export default function CameraViewfinder({
     const nextFacing: CameraFacingMode =
       facingMode === "user" ? "environment" : "user";
     setFacingMode(nextFacing);
-    if (nextFacing === "environment" && selfieMode) {
-      setSelfieMode(false);
+    if (nextFacing === "environment" && shootMode === "selfie") {
+      setShootMode("portrait");
     }
     if (isCameraActive) {
       await startCamera(nextFacing);
     }
   };
 
-  const handleToggleSelfieMode = async () => {
-    const next = !selfieMode;
-    setSelfieMode(next);
-    if (next) {
-      if (poseCategory === "All") {
-        setPoseCategory("Portrait");
-      }
+  const handleSelectShootMode = async (nextMode: ShootMode) => {
+    setShootMode(nextMode);
+    if (nextMode === "selfie") {
+      setPoseCategory("Portrait");
+      setInspoSubjectType("Individual / Solo");
       if (facingMode !== "user") {
         setFacingMode("user");
         if (isCameraActive) {
           await startCamera("user");
         }
+      }
+    } else if (nextMode === "group") {
+      setPoseCategory("Group");
+      setInspoSubjectType("Group");
+      if (!customInspo) {
+        const currentIsGroup = POSE_PRESETS.some(
+          (p) => p.id === selectedPoseId && p.category === "Group"
+        );
+        if (!currentIsGroup) {
+          setSelectedPoseId("duo-side-by-side");
+          if (ghostOpacity === 0) setGhostOpacity(0.4);
+        }
+      }
+    } else {
+      setInspoSubjectType("Individual / Solo");
+      if (poseCategory === "Group") {
+        setPoseCategory("Portrait");
       }
     }
   };
@@ -417,9 +527,17 @@ export default function CameraViewfinder({
       "image/jpeg",
       customInspo ? "Custom Inspo" : activePose?.name,
       customInspo?.inspoBase64,
-      selfieMode
+      selfieMode,
+      shootMode
     );
-  }, [isCameraActive, onAnalyzeFrame, activePose, customInspo, selfieMode]);
+  }, [
+    isCameraActive,
+    onAnalyzeFrame,
+    activePose,
+    customInspo,
+    selfieMode,
+    shootMode,
+  ]);
 
   const handleInspoUpload = useCallback(async (file: File) => {
     if (!file.type.startsWith("image/")) {
@@ -460,7 +578,12 @@ export default function CameraViewfinder({
       const res = await fetch("/api/inspo-search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description: trimmed }),
+        body: JSON.stringify({
+          description: trimmed,
+          subjectType: inspoSubjectType,
+          setting: inspoSetting,
+          vibe: inspoVibe,
+        }),
       });
 
       const data = (await res.json()) as {
@@ -484,7 +607,7 @@ export default function CameraViewfinder({
     } finally {
       setIsSearchingInspo(false);
     }
-  }, []);
+  }, [inspoSubjectType, inspoSetting, inspoVibe]);
 
   const handleSelectInspoResult = useCallback(async (item: InspoSearchItem) => {
     setLoadingInspoId(item.id);
@@ -834,7 +957,7 @@ export default function CameraViewfinder({
               type="text"
               value={inspoQuery}
               onChange={(e) => setInspoQuery(e.target.value)}
-              placeholder='Describe a photo vibe, e.g. "sunny cafe window portrait"...'
+              placeholder='Describe a photo vibe, e.g. "cafe", "sunset street"...'
               className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-cyan-400/60 focus:outline-none"
             />
             <button
@@ -845,6 +968,64 @@ export default function CameraViewfinder({
               {isSearchingInspo ? "Searching..." : "Find Shots"}
             </button>
           </form>
+
+          {/* Customize Your Vibe Context Bar */}
+          <div className="rounded-xl border border-neutral-800/80 bg-neutral-950/60 p-2.5 space-y-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+              Customize Your Vibe
+            </p>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[10px] text-neutral-500">Who:</span>
+              {SUBJECT_TYPES.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setInspoSubjectType(st)}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
+                    inspoSubjectType === st
+                      ? "border-cyan-400/50 bg-cyan-400/15 text-cyan-200"
+                      : "border-neutral-800 text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[10px] text-neutral-500">Where:</span>
+              {SETTING_OPTIONS.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setInspoSetting(opt)}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
+                    inspoSetting === opt
+                      ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                      : "border-neutral-800 text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[10px] text-neutral-500">Vibe:</span>
+              {VIBE_OPTIONS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setInspoVibe(v)}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
+                    inspoVibe === v
+                      ? "border-violet-400/50 bg-violet-400/15 text-violet-200"
+                      : "border-neutral-800 text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="flex flex-wrap gap-1.5">
             {QUICK_INSPO_CHIPS.map((chip) => (
@@ -994,8 +1175,11 @@ export default function CameraViewfinder({
         {isCameraActive && activePose && !customInspo && ghostOpacity > 0 && (
           <div
             aria-hidden="true"
-            style={{ opacity: ghostOpacity }}
-            className="pointer-events-none absolute inset-0 flex items-center justify-center p-3 transition-opacity duration-200"
+            style={{
+              opacity: ghostOpacity,
+              transform: `translate(${ghostTransform.txPercent}%, ${ghostTransform.tyPercent}%) scale(${ghostTransform.scale})`,
+            }}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center p-3 transition-all duration-150 ease-out"
           >
             <svg
               viewBox="0 0 300 400"
@@ -1067,8 +1251,11 @@ export default function CameraViewfinder({
         {isCameraActive && customInspo && ghostOpacity > 0 && (
           <div
             aria-hidden="true"
-            style={{ opacity: ghostOpacity }}
-            className="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200"
+            style={{
+              opacity: ghostOpacity,
+              transform: `translate(${ghostTransform.txPercent}%, ${ghostTransform.tyPercent}%) scale(${ghostTransform.scale})`,
+            }}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center transition-all duration-150 ease-out"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -1181,17 +1368,27 @@ export default function CameraViewfinder({
                 : "absolute right-2.5 top-2.5 z-10 flex max-w-[72%] flex-wrap justify-end gap-1.5"
             }
           >
-            <button
-              type="button"
-              onClick={() => void handleToggleSelfieMode()}
-              className={`${HUD_PILL_BASE} ${
-                selfieMode
-                  ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                  : "text-neutral-300 hover:border-white/25"
-              }`}
+            {/* 3-Way Segmented Shoot Mode Switcher: Portrait | Group | Selfie */}
+            <div
+              role="group"
+              aria-label="Shoot mode"
+              className="inline-flex items-center rounded-full border border-white/15 bg-black/65 p-0.5 backdrop-blur-md"
             >
-              Selfie {selfieMode ? "On" : "Off"}
-            </button>
+              {(["portrait", "group", "selfie"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => void handleSelectShootMode(m)}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize transition cursor-pointer ${
+                    shootMode === m
+                      ? "bg-amber-400 text-neutral-950"
+                      : "text-neutral-300 hover:text-white"
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
 
             <button
               type="button"
@@ -1253,6 +1450,17 @@ export default function CameraViewfinder({
 
             {hasActiveGhost && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setAutoFitEnabled((prev) => !prev)}
+                  className={`${HUD_PILL_BASE} ${
+                    autoFitEnabled
+                      ? "border-emerald-400/45 text-emerald-200"
+                      : "border-amber-400/40 text-amber-200"
+                  }`}
+                >
+                  Auto-Fit: {autoFitEnabled ? "On" : "Locked"}
+                </button>
                 <button
                   type="button"
                   onClick={cycleGhostOpacity}
@@ -1346,39 +1554,90 @@ export default function CameraViewfinder({
           </div>
         )}
 
-        {/* Inline Mode: Compact Live Voice Cue Banner */}
-        {!isFullScreen && isCameraActive && latestCue && (
-          <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 z-10">
-            <div className="rounded-xl border border-amber-400/35 bg-black/75 px-3 py-2 backdrop-blur-md">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                Voice Cue
-              </p>
-              <p className="mt-0.5 text-sm font-medium leading-snug text-neutral-100">
-                &ldquo;{latestCue.text}&rdquo;
-              </p>
+        {/* Inline Mode: Simultaneous Live Text & Voice Direction Banner */}
+        {!isFullScreen &&
+          isCameraActive &&
+          (latestCue || (autoFitEnabled && ghostTransform.nudge)) && (
+            <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 z-10 space-y-1.5">
+              {autoFitEnabled && ghostTransform.nudge && (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-black/75 px-3 py-1 text-[11px] font-medium text-cyan-200 backdrop-blur-md">
+                  <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+                  {ghostTransform.nudge}
+                </div>
+              )}
+              {latestCue && (
+                <div className="rounded-xl border border-amber-400/40 bg-black/80 px-3 py-2 backdrop-blur-md">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                        Voice &amp; Text Direction
+                      </span>
+                      {isSpeaking && (
+                        <span
+                          aria-label="Speaking aloud"
+                          className="inline-flex items-end gap-0.5 h-3"
+                        >
+                          <span className="w-0.5 h-2 bg-emerald-400 animate-pulse rounded-full" />
+                          <span className="w-0.5 h-3 bg-emerald-400 animate-pulse rounded-full" />
+                          <span className="w-0.5 h-1.5 bg-emerald-400 animate-pulse rounded-full" />
+                        </span>
+                      )}
+                    </div>
+                    {typeof latestScore === "number" && (
+                      <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">
+                        {latestScore}/10
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-sm font-medium leading-snug text-white">
+                    &ldquo;{latestCue.text}&rdquo;
+                  </p>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
 
         {/* Full-Screen Mode Bottom Area: Floating Feedback Pill, Drawer, Post-Capture Pill & Native Camera Dock */}
         {isFullScreen && (
           <div className="relative z-20 mt-auto space-y-2.5 px-3 pb-4">
-            {/* Floating Live Voice Cue & Score Pill */}
-            {latestCue && (
-              <div className="mx-auto max-w-xl rounded-2xl border border-amber-400/35 bg-black/75 px-3.5 py-2.5 backdrop-blur-md">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                    Live Coaching
-                  </span>
-                  {typeof latestScore === "number" && (
-                    <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">
-                      {latestScore}/10
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-sm font-medium leading-snug text-white">
-                  &ldquo;{latestCue.text}&rdquo;
-                </p>
+            {/* Floating Live Text & Voice Direction Banner */}
+            {(latestCue || (autoFitEnabled && ghostTransform.nudge)) && (
+              <div className="mx-auto max-w-xl space-y-1.5">
+                {autoFitEnabled && ghostTransform.nudge && (
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-black/75 px-3 py-1 text-[11px] font-medium text-cyan-200 backdrop-blur-md">
+                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+                    {ghostTransform.nudge}
+                  </div>
+                )}
+                {latestCue && (
+                  <div className="rounded-2xl border border-amber-400/40 bg-black/80 px-3.5 py-2.5 backdrop-blur-md">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                          Live Coaching
+                        </span>
+                        {isSpeaking && (
+                          <span
+                            aria-label="Speaking aloud"
+                            className="inline-flex items-end gap-0.5 h-3"
+                          >
+                            <span className="w-0.5 h-2 bg-emerald-400 animate-pulse rounded-full" />
+                            <span className="w-0.5 h-3 bg-emerald-400 animate-pulse rounded-full" />
+                            <span className="w-0.5 h-1.5 bg-emerald-400 animate-pulse rounded-full" />
+                          </span>
+                        )}
+                      </div>
+                      {typeof latestScore === "number" && (
+                        <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">
+                          {latestScore}/10
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-sm font-medium leading-snug text-white">
+                      &ldquo;{latestCue.text}&rdquo;
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1580,7 +1839,8 @@ export default function CameraViewfinder({
                       "image/jpeg",
                       capturedShot.poseName,
                       capturedShot.inspoImage,
-                      selfieMode
+                      selfieMode,
+                      shootMode
                     )
                   }
                   className="min-h-[44px] w-full sm:w-auto sm:flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"

@@ -5,6 +5,7 @@ import CameraViewfinder, { type LiveVoiceCue } from "@/components/CameraViewfind
 import FeedbackCard from "@/components/FeedbackCard";
 import PolishShotBar from "@/components/PolishShotBar";
 import type { CoachingFeedback } from "@/lib/prompts";
+import type { ShootMode } from "@/lib/subjectTracker";
 
 interface SamplePhoto {
   id: string;
@@ -166,7 +167,8 @@ export default function Home() {
       mimeType: string,
       poseName?: string,
       inspoImage?: string,
-      isSelfieMode?: boolean
+      isSelfieMode?: boolean,
+      shootMode?: ShootMode
     ) => {
       setIsAnalyzing(true);
       setError(null);
@@ -184,6 +186,7 @@ export default function Home() {
             poseName,
             inspoImage,
             isSelfieMode,
+            shootMode,
             previousVoiceCues: recentVoiceCuesRef.current,
           }),
         });
@@ -350,7 +353,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            STUDIO V5.4 • IN-MEMORY ONLY
+            STUDIO V5.5 • IN-MEMORY ONLY
           </span>
         </div>
       </header>

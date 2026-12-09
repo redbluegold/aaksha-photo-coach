@@ -88,10 +88,10 @@ export async function generateEdgeGhost(src: string): Promise<ProcessedInspo> {
 
       const outIdx = (y * w + x) * 4;
       if (mag > SOBEL_THRESHOLD) {
-        const alpha = Math.min(255, Math.round((mag - SOBEL_THRESHOLD) * 3.0));
-        out[outIdx] = 34; // #22
-        out[outIdx + 1] = 211; // #d3
-        out[outIdx + 2] = 238; // #ee
+        const alpha = Math.min(200, Math.round((mag - SOBEL_THRESHOLD) * 2.4));
+        out[outIdx] = 255;
+        out[outIdx + 1] = 255;
+        out[outIdx + 2] = 255;
         out[outIdx + 3] = alpha;
       } else {
         out[outIdx + 3] = 0;

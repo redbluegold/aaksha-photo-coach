@@ -155,8 +155,8 @@ function playShutterClick(): void {
   }
 }
 
-const HUD_PILL_BASE =
-  "rounded-full border border-white/10 bg-black/60 px-2.5 py-1 text-[11px] font-medium backdrop-blur-md transition cursor-pointer";
+const EVF_PILL =
+  "rounded border border-white/10 bg-black/65 px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider transition cursor-pointer";
 
 export default function CameraViewfinder({
   isAnalyzing,
@@ -337,15 +337,15 @@ export default function CameraViewfinder({
             err.name === "DevicesNotFoundError"
           ) {
             setCameraError(
-              "No camera was detected on this device. Switch to Upload Photo mode to coach any image."
+              "No camera was detected on this device. Switch to Upload mode to coach any image."
             );
           } else {
             setCameraError(
-              err.message || "Unable to start camera. Try Upload Photo mode."
+              err.message || "Unable to start camera. Try Upload mode."
             );
           }
         } else {
-          setCameraError("Unable to access camera. Try Upload Photo mode.");
+          setCameraError("Unable to access camera. Try Upload mode.");
         }
       } finally {
         setIsStarting(false);
@@ -398,7 +398,12 @@ export default function CameraViewfinder({
 
   // Real-time Auto-Fitting Ghost Overlay (~120ms sampling)
   useEffect(() => {
-    if (!isCameraActive || !autoFitEnabled || !hasActiveGhost || ghostOpacity === 0) {
+    if (
+      !isCameraActive ||
+      !autoFitEnabled ||
+      !hasActiveGhost ||
+      ghostOpacity === 0
+    ) {
       return;
     }
 
@@ -497,7 +502,6 @@ export default function CameraViewfinder({
     }
   };
 
-  // Always draws a brand-new frame directly from videoRef.current
   const captureAndCoach = useCallback(async () => {
     const video = videoRef.current;
     if (!video || !isCameraActive || isAnalyzingRef.current) return;
@@ -564,50 +568,55 @@ export default function CameraViewfinder({
     }
   }, []);
 
-  const handleSearchInspo = useCallback(async (queryText: string) => {
-    const trimmed = queryText.trim();
-    if (trimmed.length < 2) {
-      setInspoSearchError("Enter at least 2 characters to search.");
-      return;
-    }
-
-    setIsSearchingInspo(true);
-    setInspoSearchError(null);
-
-    try {
-      const res = await fetch("/api/inspo-search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          description: trimmed,
-          subjectType: inspoSubjectType,
-          setting: inspoSetting,
-          vibe: inspoVibe,
-        }),
-      });
-
-      const data = (await res.json()) as {
-        results?: InspoSearchItem[];
-        error?: string;
-      };
-
-      if (!res.ok) {
-        throw new Error(data.error || "Inspiration search failed.");
+  const handleSearchInspo = useCallback(
+    async (queryText: string) => {
+      const trimmed = queryText.trim();
+      if (trimmed.length < 2) {
+        setInspoSearchError("Enter at least 2 characters to search.");
+        return;
       }
 
-      const items = data.results ?? [];
-      setInspoResults(items);
-      if (items.length === 0) {
-        setInspoSearchError("No photos found for that vibe. Try another keyword.");
+      setIsSearchingInspo(true);
+      setInspoSearchError(null);
+
+      try {
+        const res = await fetch("/api/inspo-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            description: trimmed,
+            subjectType: inspoSubjectType,
+            setting: inspoSetting,
+            vibe: inspoVibe,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          results?: InspoSearchItem[];
+          error?: string;
+        };
+
+        if (!res.ok) {
+          throw new Error(data.error || "Inspiration search failed.");
+        }
+
+        const items = data.results ?? [];
+        setInspoResults(items);
+        if (items.length === 0) {
+          setInspoSearchError(
+            "No photos found for that vibe. Try another keyword."
+          );
+        }
+      } catch (err) {
+        setInspoSearchError(
+          err instanceof Error ? err.message : "Could not search inspiration."
+        );
+      } finally {
+        setIsSearchingInspo(false);
       }
-    } catch (err) {
-      setInspoSearchError(
-        err instanceof Error ? err.message : "Could not search inspiration."
-      );
-    } finally {
-      setIsSearchingInspo(false);
-    }
-  }, [inspoSubjectType, inspoSetting, inspoVibe]);
+    },
+    [inspoSubjectType, inspoSetting, inspoVibe]
+  );
 
   const handleSelectInspoResult = useCallback(async (item: InspoSearchItem) => {
     setLoadingInspoId(item.id);
@@ -646,7 +655,7 @@ export default function CameraViewfinder({
   };
 
   const ghostLabel =
-    ghostOpacity === 0.4 ? "40%" : ghostOpacity === 0.7 ? "70%" : "Off";
+    ghostOpacity === 0.4 ? "40%" : ghostOpacity === 0.7 ? "70%" : "OFF";
 
   const executeCleanCapture = useCallback(() => {
     const video = videoRef.current;
@@ -656,7 +665,6 @@ export default function CameraViewfinder({
     playShutterClick();
     window.setTimeout(() => setIsFlashing(false), 180);
 
-    // Un-mirrored, true-to-life frame by default
     const fullCanvas = document.createElement("canvas");
     fullCanvas.width = video.videoWidth;
     fullCanvas.height = video.videoHeight;
@@ -793,9 +801,9 @@ export default function CameraViewfinder({
           "Framed with AAKSHA AI Photography Coach"
         );
       }
-      showToast("Photo downloaded & caption copied to clipboard!");
+      showToast("Photo saved & caption copied.");
     } catch {
-      showToast("Photo downloaded!");
+      showToast("Photo saved.");
     }
   }, [createCapturedBlob, triggerBlobDownload, showToast]);
 
@@ -813,28 +821,34 @@ export default function CameraViewfinder({
     };
   }, [autoCoach, isCameraActive, captureAndCoach]);
 
+  const activePoseLabel = customInspo
+    ? "CUSTOM INSPO"
+    : activePose
+    ? activePose.name.toUpperCase()
+    : "POSE / INSPO";
+
   const renderPoseDrawerContent = () => (
-    <div className="rounded-2xl border border-neutral-800/90 bg-neutral-900/95 p-3.5 space-y-3 backdrop-blur-md">
+    <div className="rounded-lg border border-white/10 bg-[#121214] p-3.5 space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="grid flex-1 grid-cols-3 gap-1 rounded-xl border border-neutral-800 bg-neutral-950/70 p-1">
+        <div className="grid flex-1 grid-cols-3 gap-1 rounded-md border border-white/10 bg-[#0A0A0B] p-0.5">
           <button
             type="button"
             onClick={() => setDrawerTab("poses")}
-            className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+            className={`rounded px-2 py-1.5 font-mono text-[11px] uppercase tracking-wider transition cursor-pointer ${
               drawerTab === "poses"
-                ? "bg-cyan-400/20 text-cyan-200 border border-cyan-400/40"
-                : "text-neutral-400 hover:text-neutral-200"
+                ? "bg-white/10 text-[#F4F4F5]"
+                : "text-[#8E8E93] hover:text-[#F4F4F5]"
             }`}
           >
-            Pose Guides ({POSE_PRESETS.length})
+            Guides ({POSE_PRESETS.length})
           </button>
           <button
             type="button"
             onClick={() => setDrawerTab("search")}
-            className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+            className={`rounded px-2 py-1.5 font-mono text-[11px] uppercase tracking-wider transition cursor-pointer ${
               drawerTab === "search"
-                ? "bg-cyan-400/20 text-cyan-200 border border-cyan-400/40"
-                : "text-neutral-400 hover:text-neutral-200"
+                ? "bg-white/10 text-[#F4F4F5]"
+                : "text-[#8E8E93] hover:text-[#F4F4F5]"
             }`}
           >
             Search Inspo
@@ -842,10 +856,10 @@ export default function CameraViewfinder({
           <button
             type="button"
             onClick={() => setDrawerTab("upload")}
-            className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+            className={`rounded px-2 py-1.5 font-mono text-[11px] uppercase tracking-wider transition cursor-pointer ${
               drawerTab === "upload"
-                ? "bg-cyan-400/20 text-cyan-200 border border-cyan-400/40"
-                : "text-neutral-400 hover:text-neutral-200"
+                ? "bg-white/10 text-[#F4F4F5]"
+                : "text-[#8E8E93] hover:text-[#F4F4F5]"
             }`}
           >
             Upload Own
@@ -856,14 +870,14 @@ export default function CameraViewfinder({
           <button
             type="button"
             onClick={() => setPoseDrawerOpen(false)}
-            className="rounded-lg border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 hover:text-white cursor-pointer"
+            className="rounded border border-white/10 px-2.5 py-1.5 font-mono text-[11px] uppercase text-[#F4F4F5] hover:border-white/25 cursor-pointer"
           >
             Done
           </button>
         )}
       </div>
 
-      {/* Tab 1: Pose Guides (12) */}
+      {/* Tab 1: Pose Guides */}
       {drawerTab === "poses" && (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -872,20 +886,15 @@ export default function CameraViewfinder({
                 key={cat}
                 type="button"
                 onClick={() => setPoseCategory(cat)}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition cursor-pointer ${
                   poseCategory === cat
-                    ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                    : "border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
+                    ? "border-[#F59E0B] text-[#F59E0B]"
+                    : "border-white/10 text-[#8E8E93] hover:text-[#F4F4F5]"
                 }`}
               >
                 {cat}
               </button>
             ))}
-            {selfieMode && (
-              <span className="ml-auto rounded-full border border-emerald-400/40 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                Selfie Picks ★
-              </span>
-            )}
           </div>
 
           <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-0.5">
@@ -895,10 +904,10 @@ export default function CameraViewfinder({
                 setSelectedPoseId(null);
                 setCustomInspo(null);
               }}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+              className={`rounded border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                 selectedPoseId === null && !customInspo
-                  ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                  : "border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
+                  ? "border-[#F59E0B] bg-[#F59E0B]/10 text-[#F59E0B]"
+                  : "border-white/10 bg-[#0A0A0B] text-[#8E8E93] hover:text-[#F4F4F5]"
               }`}
             >
               Off
@@ -918,25 +927,25 @@ export default function CameraViewfinder({
                     setSelectedPoseId(pose.id);
                     if (ghostOpacity === 0) setGhostOpacity(0.4);
                   }}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  className={`rounded border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                     isSelected
-                      ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-200"
+                      ? "border-[#F59E0B] bg-[#F59E0B]/15 text-[#F59E0B]"
                       : isSelfiePick
-                      ? "border-emerald-400/45 bg-emerald-400/10 text-emerald-200 hover:border-emerald-400"
-                      : "border-neutral-800 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600 hover:text-white"
+                      ? "border-white/25 bg-white/5 text-[#F4F4F5]"
+                      : "border-white/10 bg-[#0A0A0B] text-[#F4F4F5]/80 hover:border-white/25"
                   }`}
                 >
-                  {isSelfiePick ? `★ ${pose.name}` : pose.name}
+                  {pose.name}
                 </button>
               );
             })}
           </div>
 
           {activePose && !customInspo && (
-            <p className="text-xs leading-relaxed text-neutral-400">
-              <span className="font-medium text-cyan-300">
-                {activePose.category}:
-              </span>{" "}
+            <p className="border-l-2 border-[#F59E0B] pl-2.5 text-xs leading-relaxed text-[#8E8E93]">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-[#F59E0B]">
+                {activePose.category}:{" "}
+              </span>
               {activePose.tip}
             </p>
           )}
@@ -958,33 +967,35 @@ export default function CameraViewfinder({
               value={inspoQuery}
               onChange={(e) => setInspoQuery(e.target.value)}
               placeholder='Describe a photo vibe, e.g. "cafe", "sunset street"...'
-              className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-cyan-400/60 focus:outline-none"
+              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0A0A0B] px-3 py-2 text-xs text-[#F4F4F5] placeholder:text-[#8E8E93]/70 focus:border-[#F59E0B] focus:outline-none"
             />
             <button
               type="submit"
               disabled={isSearchingInspo}
-              className="min-h-[38px] shrink-0 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-cyan-300 disabled:opacity-50 cursor-pointer"
+              className="min-h-[38px] shrink-0 rounded-lg bg-[#F59E0B] px-3.5 py-2 text-xs font-medium text-black transition hover:bg-[#F59E0B]/90 disabled:opacity-50 cursor-pointer"
             >
               {isSearchingInspo ? "Searching..." : "Find Shots"}
             </button>
           </form>
 
           {/* Customize Your Vibe Context Bar */}
-          <div className="rounded-xl border border-neutral-800/80 bg-neutral-950/60 p-2.5 space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+          <div className="rounded-lg border border-white/10 bg-[#0A0A0B] p-2.5 space-y-2">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-[#8E8E93]">
               Customize Your Vibe
             </p>
             <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-[10px] text-neutral-500">Who:</span>
+              <span className="mr-1 font-mono text-[10px] text-[#8E8E93]">
+                WHO
+              </span>
               {SUBJECT_TYPES.map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setInspoSubjectType(st)}
-                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
+                  className={`rounded border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
                     inspoSubjectType === st
-                      ? "border-cyan-400/50 bg-cyan-400/15 text-cyan-200"
-                      : "border-neutral-800 text-neutral-400 hover:text-neutral-200"
+                      ? "border-[#F59E0B] text-[#F59E0B]"
+                      : "border-white/10 text-[#8E8E93] hover:text-[#F4F4F5]"
                   }`}
                 >
                   {st}
@@ -992,16 +1003,18 @@ export default function CameraViewfinder({
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-[10px] text-neutral-500">Where:</span>
+              <span className="mr-1 font-mono text-[10px] text-[#8E8E93]">
+                WHERE
+              </span>
               {SETTING_OPTIONS.map((opt) => (
                 <button
                   key={opt}
                   type="button"
                   onClick={() => setInspoSetting(opt)}
-                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
+                  className={`rounded border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
                     inspoSetting === opt
-                      ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                      : "border-neutral-800 text-neutral-400 hover:text-neutral-200"
+                      ? "border-[#F59E0B] text-[#F59E0B]"
+                      : "border-white/10 text-[#8E8E93] hover:text-[#F4F4F5]"
                   }`}
                 >
                   {opt}
@@ -1009,16 +1022,18 @@ export default function CameraViewfinder({
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-[10px] text-neutral-500">Vibe:</span>
+              <span className="mr-1 font-mono text-[10px] text-[#8E8E93]">
+                VIBE
+              </span>
               {VIBE_OPTIONS.map((v) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => setInspoVibe(v)}
-                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
+                  className={`rounded border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
                     inspoVibe === v
-                      ? "border-violet-400/50 bg-violet-400/15 text-violet-200"
-                      : "border-neutral-800 text-neutral-400 hover:text-neutral-200"
+                      ? "border-[#F59E0B] text-[#F59E0B]"
+                      : "border-white/10 text-[#8E8E93] hover:text-[#F4F4F5]"
                   }`}
                 >
                   {v}
@@ -1037,7 +1052,7 @@ export default function CameraViewfinder({
                   setInspoQuery(chip);
                   void handleSearchInspo(chip);
                 }}
-                className="rounded-full border border-neutral-800 bg-neutral-950/70 px-2.5 py-1 text-[11px] text-neutral-300 transition hover:border-cyan-400/50 hover:text-cyan-200 cursor-pointer disabled:opacity-50"
+                className="rounded border border-white/10 bg-[#0A0A0B] px-2.5 py-1 text-[11px] text-[#8E8E93] transition hover:border-white/25 hover:text-[#F4F4F5] cursor-pointer disabled:opacity-50"
               >
                 {chip}
               </button>
@@ -1045,7 +1060,7 @@ export default function CameraViewfinder({
           </div>
 
           {inspoSearchError && (
-            <p className="text-xs text-rose-300">{inspoSearchError}</p>
+            <p className="text-xs text-rose-400">{inspoSearchError}</p>
           )}
 
           {inspoResults.length > 0 && (
@@ -1058,7 +1073,7 @@ export default function CameraViewfinder({
                     type="button"
                     disabled={Boolean(loadingInspoId)}
                     onClick={() => void handleSelectInspoResult(item)}
-                    className="group relative overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 text-left transition hover:border-cyan-400/60 cursor-pointer disabled:opacity-60"
+                    className="group relative overflow-hidden rounded-lg border border-white/10 bg-[#0A0A0B] text-left transition hover:border-[#F59E0B] cursor-pointer disabled:opacity-60"
                   >
                     <div className="aspect-[4/3] w-full overflow-hidden">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1070,7 +1085,7 @@ export default function CameraViewfinder({
                     </div>
                     {isLoadingThis && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/70">
-                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-cyan-300 border-t-transparent" />
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#F59E0B] border-t-transparent" />
                       </div>
                     )}
                   </button>
@@ -1088,24 +1103,24 @@ export default function CameraViewfinder({
             type="button"
             disabled={isProcessingInspo}
             onClick={() => inspoInputRef.current?.click()}
-            className="min-h-[44px] w-full rounded-xl border border-dashed border-cyan-400/45 bg-cyan-400/5 px-4 py-2.5 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400/80 hover:bg-cyan-400/10 disabled:opacity-50 cursor-pointer"
+            className="min-h-[44px] w-full rounded-lg border border-dashed border-white/20 bg-[#0A0A0B] px-4 py-2.5 text-xs font-medium text-[#F4F4F5] transition hover:border-[#F59E0B] hover:text-[#F59E0B] disabled:opacity-50 cursor-pointer"
           >
             {isProcessingInspo
-              ? "Extracting Cyan Edge-Ghost..."
+              ? "Extracting Optical Edge-Ghost..."
               : "Choose Inspiration Photo from Device"}
           </button>
-          <p className="text-xs leading-relaxed text-neutral-400">
-            AAKSHA extracts a transparent Sobel edge-ghost onto your live
-            viewfinder and compares your framing &amp; posture side-by-side.
+          <p className="text-xs leading-relaxed text-[#8E8E93]">
+            Extracts a transparent Sobel reticle onto your live viewfinder for
+            side-by-side reference matching.
           </p>
         </div>
       )}
 
       {/* Shoot in Full Screen CTA when a pose or inspo is active */}
       {hasActiveGhost && !isFullScreen && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/80 pt-2.5">
-          <p className="text-xs text-cyan-200/90">
-            {customInspo ? "Custom Inspo active" : `${activePose?.name} active`}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+          <p className="font-mono text-[11px] uppercase tracking-wider text-[#8E8E93]">
+            {customInspo ? "CUSTOM INSPO ACTIVE" : `${activePose?.name} ACTIVE`}
           </p>
           <button
             type="button"
@@ -1115,9 +1130,9 @@ export default function CameraViewfinder({
               }
               enterFullScreen();
             }}
-            className="rounded-xl bg-cyan-400 px-3.5 py-1.5 text-xs font-semibold text-neutral-950 transition hover:bg-cyan-300 cursor-pointer"
+            className="rounded-lg bg-[#F59E0B] px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-black transition hover:bg-[#F59E0B]/90 cursor-pointer"
           >
-            Shoot in Full Screen →
+            Full Screen →
           </button>
         </div>
       )}
@@ -1137,12 +1152,12 @@ export default function CameraViewfinder({
         }}
       />
 
-      {/* Persistent Viewfinder Container (Switches seamlessly between Inline & Full-Screen) */}
+      {/* Persistent Optical EVF Viewfinder Container */}
       <div
         className={
           isFullScreen
             ? "fixed inset-0 z-50 h-dvh w-screen bg-black overflow-hidden flex flex-col justify-between pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]"
-            : "relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950"
+            : "relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-white/10 bg-[#0A0A0B]"
         }
       >
         {/* Full-Bleed Live Video */}
@@ -1158,20 +1173,31 @@ export default function CameraViewfinder({
           }`}
         />
 
+        {/* Subtle 16px L-Shaped Viewfinder Corner Brackets */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-3 z-10"
+        >
+          <span className="absolute left-0 top-0 h-4 w-4 border-l border-t border-white/35" />
+          <span className="absolute right-0 top-0 h-4 w-4 border-r border-t border-white/35" />
+          <span className="absolute left-0 bottom-0 h-4 w-4 border-l border-b border-white/35" />
+          <span className="absolute right-0 bottom-0 h-4 w-4 border-r border-b border-white/35" />
+        </div>
+
         {/* Rule-of-Thirds (3x3) Grid Overlay */}
         {isCameraActive && showGrid && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
           >
-            <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/25" />
-            <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/25" />
-            <div className="absolute top-1/3 left-0 right-0 h-px bg-white/25" />
-            <div className="absolute top-2/3 left-0 right-0 h-px bg-white/25" />
+            <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/15" />
+            <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/15" />
+            <div className="absolute top-1/3 left-0 right-0 h-px bg-white/15" />
+            <div className="absolute top-2/3 left-0 right-0 h-px bg-white/15" />
           </div>
         )}
 
-        {/* Translucent Built-In Anatomical Wireframe Ghost Overlay */}
+        {/* Optical White & Amber Anatomical Wireframe Ghost Overlay */}
         {isCameraActive && activePose && !customInspo && ghostOpacity > 0 && (
           <div
             aria-hidden="true"
@@ -1184,33 +1210,15 @@ export default function CameraViewfinder({
             <svg
               viewBox="0 0 300 400"
               fill="none"
-              className={`h-full w-auto max-w-full drop-shadow-[0_0_6px_rgba(0,0,0,0.85)] ${
+              className={`h-full w-auto max-w-full ${
                 effectiveMirrorGhost ? "-scale-x-100" : ""
               }`}
             >
-              <defs>
-                <filter
-                  id="aaksha-ghost-glow"
-                  x="-20%"
-                  y="-20%"
-                  width="140%"
-                  height="140%"
-                >
-                  <feDropShadow
-                    dx="0"
-                    dy="0"
-                    stdDeviation="2.2"
-                    floodColor="#22d3ee"
-                    floodOpacity="0.65"
-                  />
-                </filter>
-              </defs>
-
               {activePose.crosshairs.map((pt, idx) => (
                 <g
                   key={`ch-${idx}`}
-                  stroke="#fbbf24"
-                  strokeOpacity="0.65"
+                  stroke="#F59E0B"
+                  strokeOpacity="0.85"
                   strokeWidth="1.2"
                 >
                   <line x1={pt.x - 6} y1={pt.y} x2={pt.x + 6} y2={pt.y} />
@@ -1222,32 +1230,30 @@ export default function CameraViewfinder({
                 <path
                   key={`guide-${idx}`}
                   d={d}
-                  stroke="#fbbf24"
-                  strokeOpacity="0.75"
-                  strokeWidth="1.4"
+                  stroke="#F59E0B"
+                  strokeOpacity="0.7"
+                  strokeWidth="1.2"
                   strokeLinecap="round"
                   strokeDasharray="4 4"
                 />
               ))}
 
-              <g filter="url(#aaksha-ghost-glow)">
-                {activePose.wireframePaths.map((d, idx) => (
-                  <path
-                    key={`wf-${idx}`}
-                    d={d}
-                    stroke="#22d3ee"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeDasharray="6 4"
-                  />
-                ))}
-              </g>
+              {activePose.wireframePaths.map((d, idx) => (
+                <path
+                  key={`wf-${idx}`}
+                  d={d}
+                  stroke="rgba(255, 255, 255, 0.78)"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray="5 4"
+                />
+              ))}
             </svg>
           </div>
         )}
 
-        {/* Custom Inspo Edge-Ghost PNG Overlay */}
+        {/* Optical White Sobel Edge-Ghost PNG Overlay */}
         {isCameraActive && customInspo && ghostOpacity > 0 && (
           <div
             aria-hidden="true"
@@ -1261,27 +1267,27 @@ export default function CameraViewfinder({
             <img
               src={customInspo.edgeGhostPngUrl}
               alt=""
-              className={`h-full w-full object-contain drop-shadow-[0_0_6px_rgba(34,211,238,0.55)] ${
+              className={`h-full w-full object-contain ${
                 effectiveMirrorGhost ? "-scale-x-100" : ""
               }`}
             />
           </div>
         )}
 
-        {/* Top Floating HUD */}
+        {/* EVF Top Floating Strip */}
         <div
           className={
             isFullScreen
-              ? "relative z-20 flex items-start justify-between gap-2 px-3 pt-2"
+              ? "relative z-20 flex items-start justify-between gap-2 px-4 pt-3"
               : "contents"
           }
         >
-          {/* Top-Left HUD: Live/Exit + Reference PiP */}
+          {/* Top-Left HUD: Exit/Live/Stop + Reference PiP */}
           <div
             className={
               isFullScreen
                 ? "flex flex-col items-start gap-2"
-                : "absolute left-2.5 top-2.5 z-10 flex flex-col items-start gap-2"
+                : "absolute left-4 top-4 z-10 flex flex-col items-start gap-2"
             }
           >
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1289,50 +1295,50 @@ export default function CameraViewfinder({
                 <button
                   type="button"
                   onClick={exitFullScreen}
-                  className={`${HUD_PILL_BASE} border-white/20 text-white hover:bg-white/15`}
+                  className={`${EVF_PILL} text-[#F4F4F5] hover:border-white/25`}
                 >
-                  ✕ Exit
+                  ✕ EXIT
                 </button>
               )}
               {isCameraActive && (
                 <>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/60 px-2.5 py-1 font-mono text-[11px] text-neutral-200 backdrop-blur-md">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="inline-flex items-center gap-1.5 rounded border border-white/10 bg-black/65 px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider text-[#F4F4F5]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
                     LIVE
                   </span>
                   <button
                     type="button"
                     onClick={stopCamera}
-                    className="rounded-full border border-rose-400/30 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-rose-200 backdrop-blur-md transition hover:bg-rose-500/20 cursor-pointer"
+                    className={`${EVF_PILL} text-rose-300 hover:border-rose-400/40`}
                   >
-                    Stop
+                    STOP
                   </button>
                 </>
               )}
             </div>
 
             {customInspo && (
-              <div className="max-w-[132px] rounded-xl border border-cyan-400/40 bg-black/75 p-1.5 shadow-lg backdrop-blur-md">
-                <div className="flex items-center justify-between gap-1 px-1 pb-1">
+              <div className="max-w-[124px] rounded-lg border border-white/15 bg-black/75 p-1.5">
+                <div className="flex items-center justify-between gap-1 px-0.5 pb-1">
                   <button
                     type="button"
                     onClick={() => setPipCollapsed((prev) => !prev)}
-                    className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                    className="font-mono text-[10px] uppercase tracking-wider text-[#F59E0B] cursor-pointer"
                   >
-                    {pipCollapsed ? "Inspo +" : "Inspo −"}
+                    {pipCollapsed ? "REF +" : "REF −"}
                   </button>
                   <button
                     type="button"
                     aria-label="Remove inspiration photo"
                     onClick={() => setCustomInspo(null)}
-                    className="flex h-4 w-4 items-center justify-center rounded text-xs leading-none text-neutral-400 hover:bg-neutral-800 hover:text-white cursor-pointer"
+                    className="flex h-4 w-4 items-center justify-center rounded text-xs leading-none text-[#8E8E93] hover:text-white cursor-pointer"
                   >
                     ×
                   </button>
                 </div>
                 {!pipCollapsed && (
                   <div className="space-y-1.5">
-                    <div className="overflow-hidden rounded-lg border border-white/10 bg-neutral-950">
+                    <div className="overflow-hidden rounded border border-white/10 bg-[#0A0A0B]">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={customInspo.inspoPreviewUrl}
@@ -1349,9 +1355,9 @@ export default function CameraViewfinder({
                           }
                           enterFullScreen();
                         }}
-                        className="w-full rounded-lg bg-cyan-400/90 px-1.5 py-1 text-[10px] font-semibold text-neutral-950 transition hover:bg-cyan-300 cursor-pointer"
+                        className="w-full rounded bg-[#F59E0B] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-black cursor-pointer"
                       >
-                        Shoot in Full Screen →
+                        Full Screen →
                       </button>
                     )}
                   </div>
@@ -1360,29 +1366,29 @@ export default function CameraViewfinder({
             )}
           </div>
 
-          {/* Top-Right HUD: Glassmorphic Camera, Selfie & Full-Screen Pills */}
+          {/* Top-Right EVF Pills */}
           <div
             className={
               isFullScreen
-                ? "flex max-w-[72%] flex-wrap justify-end gap-1.5"
-                : "absolute right-2.5 top-2.5 z-10 flex max-w-[72%] flex-wrap justify-end gap-1.5"
+                ? "flex max-w-[74%] flex-wrap justify-end gap-1"
+                : "absolute right-4 top-4 z-10 flex max-w-[74%] flex-wrap justify-end gap-1"
             }
           >
-            {/* 3-Way Segmented Shoot Mode Switcher: Portrait | Group | Selfie */}
+            {/* 3-Way Segmented Shoot Mode Bar */}
             <div
               role="group"
               aria-label="Shoot mode"
-              className="inline-flex items-center rounded-full border border-white/15 bg-black/65 p-0.5 backdrop-blur-md"
+              className="inline-flex items-center rounded border border-white/10 bg-black/65 p-0.5"
             >
               {(["portrait", "group", "selfie"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
                   onClick={() => void handleSelectShootMode(m)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize transition cursor-pointer ${
+                  className={`rounded-sm px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider transition cursor-pointer ${
                     shootMode === m
-                      ? "bg-amber-400 text-neutral-950"
-                      : "text-neutral-300 hover:text-white"
+                      ? "bg-[#F59E0B] text-black font-medium"
+                      : "text-[#8E8E93] hover:text-[#F4F4F5]"
                   }`}
                 >
                   {m}
@@ -1393,58 +1399,50 @@ export default function CameraViewfinder({
             <button
               type="button"
               onClick={() => void handleFlipCamera()}
-              className={`${HUD_PILL_BASE} text-neutral-200 hover:border-white/25`}
+              className={`${EVF_PILL} text-[#F4F4F5] hover:border-white/25`}
             >
-              {facingMode === "user" ? "Front" : "Rear"}
+              {facingMode === "user" ? "FRONT" : "REAR"}
             </button>
 
             <button
               type="button"
               onClick={() => setShowGrid((prev) => !prev)}
-              className={`${HUD_PILL_BASE} ${
-                showGrid
-                  ? "border-amber-400/40 text-amber-200"
-                  : "text-neutral-400 hover:text-neutral-200"
+              className={`${EVF_PILL} ${
+                showGrid ? "text-[#F59E0B]" : "text-[#8E8E93]"
               }`}
             >
-              Grid {showGrid ? "3×3" : "Off"}
+              GRID {showGrid ? "3×3" : "OFF"}
             </button>
 
             <button
               type="button"
               onClick={handleToggleVoice}
-              className={`${HUD_PILL_BASE} ${
-                voiceEnabled
-                  ? "border-emerald-400/40 text-emerald-200"
-                  : "text-neutral-400 hover:text-neutral-200"
+              className={`${EVF_PILL} ${
+                voiceEnabled ? "text-[#F4F4F5]" : "text-[#8E8E93]"
               }`}
             >
-              Voice {voiceEnabled ? "On" : "Mute"}
+              VOICE {voiceEnabled ? "ON" : "MUTE"}
             </button>
 
             <button
               type="button"
               onClick={() => setTimerEnabled((prev) => !prev)}
-              className={`${HUD_PILL_BASE} ${
-                timerEnabled
-                  ? "border-cyan-400/40 text-cyan-200"
-                  : "text-neutral-400 hover:text-neutral-200"
+              className={`${EVF_PILL} ${
+                timerEnabled ? "text-[#F59E0B]" : "text-[#8E8E93]"
               }`}
             >
-              3s {timerEnabled ? "On" : "Off"}
+              3S {timerEnabled ? "ON" : "OFF"}
             </button>
 
             {isCameraActive && (
               <button
                 type="button"
                 onClick={() => setAutoCoach((prev) => !prev)}
-                className={`${HUD_PILL_BASE} ${
-                  autoCoach
-                    ? "border-amber-400/50 text-amber-200"
-                    : "text-neutral-400 hover:text-neutral-200"
+                className={`${EVF_PILL} ${
+                  autoCoach ? "text-[#F59E0B]" : "text-[#8E8E93]"
                 }`}
               >
-                Auto 12s
+                AUTO 12S
               </button>
             )}
 
@@ -1453,31 +1451,27 @@ export default function CameraViewfinder({
                 <button
                   type="button"
                   onClick={() => setAutoFitEnabled((prev) => !prev)}
-                  className={`${HUD_PILL_BASE} ${
-                    autoFitEnabled
-                      ? "border-emerald-400/45 text-emerald-200"
-                      : "border-amber-400/40 text-amber-200"
+                  className={`${EVF_PILL} ${
+                    autoFitEnabled ? "text-[#F59E0B]" : "text-[#8E8E93]"
                   }`}
                 >
-                  Auto-Fit: {autoFitEnabled ? "On" : "Locked"}
+                  AUTO-FIT {autoFitEnabled ? "ON" : "LOCK"}
                 </button>
                 <button
                   type="button"
                   onClick={cycleGhostOpacity}
-                  className={`${HUD_PILL_BASE} border-cyan-400/35 text-cyan-200`}
+                  className={`${EVF_PILL} text-[#F4F4F5]`}
                 >
-                  Ghost {ghostLabel}
+                  GHOST {ghostLabel}
                 </button>
                 <button
                   type="button"
                   onClick={() => setMirrorGhost((prev) => !prev)}
-                  className={`${HUD_PILL_BASE} ${
-                    mirrorGhost
-                      ? "border-cyan-400/45 text-cyan-200"
-                      : "text-neutral-300"
+                  className={`${EVF_PILL} ${
+                    mirrorGhost ? "text-[#F59E0B]" : "text-[#8E8E93]"
                   }`}
                 >
-                  Mirror
+                  MIRROR
                 </button>
               </>
             )}
@@ -1487,7 +1481,7 @@ export default function CameraViewfinder({
                 type="button"
                 aria-label="Enter full-screen camera mode"
                 onClick={enterFullScreen}
-                className={`${HUD_PILL_BASE} border-white/20 text-white hover:bg-white/15`}
+                className={`${EVF_PILL} text-[#F4F4F5] hover:border-white/25`}
               >
                 [ ⛶ ]
               </button>
@@ -1499,19 +1493,19 @@ export default function CameraViewfinder({
         {countdown !== null && (
           <div
             aria-live="assertive"
-            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-neutral-950/35 backdrop-blur-[1px]"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/40"
           >
-            <span className="flex h-24 w-24 items-center justify-center rounded-full border-2 border-amber-400/80 bg-neutral-950/80 font-mono text-5xl font-bold text-amber-300 shadow-lg">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full border border-[#F59E0B] bg-black/80 font-mono text-4xl font-light tabular-nums text-[#F59E0B]">
               {countdown}
             </span>
           </div>
         )}
 
-        {/* White Shutter Flash Animation */}
+        {/* White Shutter Flash */}
         {isFlashing && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-30 bg-white/85 transition-opacity duration-150"
+            className="pointer-events-none absolute inset-0 z-30 bg-white/80 transition-opacity duration-150"
           />
         )}
 
@@ -1520,146 +1514,129 @@ export default function CameraViewfinder({
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 text-center">
             {cameraError ? (
               <div className="max-w-sm space-y-3">
-                <p className="text-sm text-rose-200">{cameraError}</p>
+                <p className="text-sm text-rose-300">{cameraError}</p>
                 <button
                   type="button"
                   onClick={() => {
                     if (isFullScreen) exitFullScreen();
                     onSwitchToUpload();
                   }}
-                  className="min-h-[44px] inline-flex items-center justify-center rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center justify-center rounded-lg border border-white/15 bg-[#121214] px-4 py-2 text-xs font-medium text-[#F4F4F5] transition hover:border-white/30 cursor-pointer"
                 >
-                  Switch to Upload Photo
+                  Switch to Upload
                 </button>
               </div>
             ) : (
               <div className="max-w-xs space-y-3">
-                <p className="text-sm font-medium text-neutral-200">
-                  Live Studio Viewfinder
+                <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#8E8E93]">
+                  Optical Viewfinder Standby
                 </p>
-                <p className="text-xs text-neutral-500">
-                  Start your camera for real-time framing, pose ghosts, and
-                  spoken coaching cues.
+                <p className="text-xs text-[#8E8E93]">
+                  Activate the camera for live reticle alignment, auto-fit
+                  ghosts, and spoken direction.
                 </p>
                 <button
                   type="button"
                   disabled={isStarting}
                   onClick={() => void startCamera(facingMode)}
-                  className="min-h-[44px] inline-flex items-center justify-center rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center justify-center rounded-lg bg-[#F59E0B] px-5 py-2.5 text-xs font-medium uppercase tracking-wider text-black transition hover:bg-[#F59E0B]/90 disabled:opacity-50 cursor-pointer"
                 >
-                  {isStarting ? "Starting Camera..." : "Start Camera"}
+                  {isStarting ? "Initializing..." : "Start Camera"}
                 </button>
               </div>
             )}
           </div>
         )}
 
-        {/* Inline Mode: Simultaneous Live Text & Voice Direction Banner */}
+        {/* Inline Mode: Live Text & Voice Direction Banner */}
         {!isFullScreen &&
           isCameraActive &&
           (latestCue || (autoFitEnabled && ghostTransform.nudge)) && (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 z-10 space-y-1.5">
+            <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-10 space-y-1.5">
               {autoFitEnabled && ghostTransform.nudge && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-black/75 px-3 py-1 text-[11px] font-medium text-cyan-200 backdrop-blur-md">
-                  <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+                <div className="inline-flex items-center gap-1.5 rounded border border-white/15 bg-black/70 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#F4F4F5]">
                   {ghostTransform.nudge}
                 </div>
               )}
               {latestCue && (
-                <div className="rounded-xl border border-amber-400/40 bg-black/80 px-3 py-2 backdrop-blur-md">
+                <div className="border-l-2 border-[#F59E0B] bg-black/75 px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                        Voice &amp; Text Direction
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-[#F59E0B]">
+                        Director&apos;s Cue
                       </span>
                       {isSpeaking && (
                         <span
                           aria-label="Speaking aloud"
-                          className="inline-flex items-end gap-0.5 h-3"
+                          className="inline-flex items-end gap-0.5 h-2.5"
                         >
-                          <span className="w-0.5 h-2 bg-emerald-400 animate-pulse rounded-full" />
-                          <span className="w-0.5 h-3 bg-emerald-400 animate-pulse rounded-full" />
-                          <span className="w-0.5 h-1.5 bg-emerald-400 animate-pulse rounded-full" />
+                          <span className="w-0.5 h-1.5 bg-[#F59E0B]" />
+                          <span className="w-0.5 h-2.5 bg-[#F59E0B]" />
+                          <span className="w-0.5 h-1 bg-[#F59E0B]" />
                         </span>
                       )}
                     </div>
                     {typeof latestScore === "number" && (
-                      <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">
-                        {latestScore}/10
+                      <span className="font-mono text-[11px] tabular-nums text-[#F4F4F5]">
+                        {String(latestScore).padStart(2, "0")}/10
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-sm font-medium leading-snug text-white">
-                    &ldquo;{latestCue.text}&rdquo;
+                  <p className="mt-0.5 text-xs sm:text-sm font-medium leading-snug text-[#F4F4F5]">
+                    {latestCue.text}
                   </p>
                 </div>
               )}
             </div>
           )}
 
-        {/* Full-Screen Mode Bottom Area: Floating Feedback Pill, Drawer, Post-Capture Pill & Native Camera Dock */}
+        {/* Full-Screen Mode Bottom Area */}
         {isFullScreen && (
-          <div className="relative z-20 mt-auto space-y-2.5 px-3 pb-4">
-            {/* Floating Live Text & Voice Direction Banner */}
+          <div className="relative z-20 mt-auto space-y-2.5 px-4 pb-4">
             {(latestCue || (autoFitEnabled && ghostTransform.nudge)) && (
               <div className="mx-auto max-w-xl space-y-1.5">
                 {autoFitEnabled && ghostTransform.nudge && (
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-black/75 px-3 py-1 text-[11px] font-medium text-cyan-200 backdrop-blur-md">
-                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+                  <div className="inline-flex items-center gap-1.5 rounded border border-white/15 bg-black/75 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#F4F4F5]">
                     {ghostTransform.nudge}
                   </div>
                 )}
                 {latestCue && (
-                  <div className="rounded-2xl border border-amber-400/40 bg-black/80 px-3.5 py-2.5 backdrop-blur-md">
+                  <div className="border-l-2 border-[#F59E0B] bg-black/80 px-3.5 py-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                          Live Coaching
-                        </span>
-                        {isSpeaking && (
-                          <span
-                            aria-label="Speaking aloud"
-                            className="inline-flex items-end gap-0.5 h-3"
-                          >
-                            <span className="w-0.5 h-2 bg-emerald-400 animate-pulse rounded-full" />
-                            <span className="w-0.5 h-3 bg-emerald-400 animate-pulse rounded-full" />
-                            <span className="w-0.5 h-1.5 bg-emerald-400 animate-pulse rounded-full" />
-                          </span>
-                        )}
-                      </div>
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-[#F59E0B]">
+                        Director&apos;s Cue {isSpeaking ? "• SPEAKING" : ""}
+                      </span>
                       {typeof latestScore === "number" && (
-                        <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">
-                          {latestScore}/10
+                        <span className="font-mono text-[11px] tabular-nums text-[#F4F4F5]">
+                          {String(latestScore).padStart(2, "0")}/10
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-sm font-medium leading-snug text-white">
-                      &ldquo;{latestCue.text}&rdquo;
+                    <p className="mt-0.5 text-sm font-medium leading-snug text-[#F4F4F5]">
+                      {latestCue.text}
                     </p>
                   </div>
                 )}
               </div>
             )}
 
-            {/* Floating Pose & Inspo Drawer inside Full Screen */}
             {poseDrawerOpen && (
               <div className="mx-auto max-w-xl">{renderPoseDrawerContent()}</div>
             )}
 
-            {/* Quick Post-Capture Pill inside Full Screen */}
             {capturedShot && (
-              <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-400/35 bg-black/80 p-2 backdrop-blur-md">
+              <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-lg border border-white/15 bg-[#121214]/95 p-2.5">
                 <div className="flex items-center gap-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={capturedShot.fullDataUrl}
                     alt="Clean captured shot"
-                    className="h-10 w-12 rounded-lg border border-white/15 object-cover"
+                    className="h-10 w-12 rounded border border-white/10 object-cover"
                   />
                   <button
                     type="button"
                     onClick={() => setMirrorSave((prev) => !prev)}
-                    className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-neutral-200 cursor-pointer"
+                    className="rounded border border-white/10 bg-[#0A0A0B] px-2 py-1 font-mono text-[10px] uppercase text-[#8E8E93] hover:text-[#F4F4F5] cursor-pointer"
                   >
                     Mirror Save: {mirrorSave ? "On" : "Off"}
                   </button>
@@ -1668,22 +1645,22 @@ export default function CameraViewfinder({
                   <button
                     type="button"
                     onClick={() => void handleDownloadShot()}
-                    className="min-h-[38px] rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                    className="min-h-[36px] rounded border border-white/15 bg-[#0A0A0B] px-3 py-1 text-xs font-medium text-[#F4F4F5] cursor-pointer"
                   >
                     Download
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleShareShot()}
-                    className="min-h-[38px] rounded-xl bg-cyan-400 px-3 py-1.5 text-xs font-semibold text-neutral-950 cursor-pointer"
+                    className="min-h-[36px] rounded bg-[#F59E0B] px-3 py-1 text-xs font-medium text-black cursor-pointer"
                   >
-                    Share Shot
+                    Share
                   </button>
                   <button
                     type="button"
                     aria-label="Dismiss captured photo"
                     onClick={() => setCapturedShot(null)}
-                    className="px-2 py-1 text-sm text-neutral-400 hover:text-white cursor-pointer"
+                    className="px-2 py-1 text-sm text-[#8E8E93] hover:text-white cursor-pointer"
                   >
                     ×
                   </button>
@@ -1692,29 +1669,25 @@ export default function CameraViewfinder({
               </div>
             )}
 
-            {/* Bottom Native Camera Dock */}
-            <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/65 px-4 py-3 backdrop-blur-md">
+            {/* Full-Screen Hardware Shutter Dock */}
+            <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/75 px-4 py-2.5">
               <button
                 type="button"
                 onClick={() => setPoseDrawerOpen((prev) => !prev)}
-                className={`min-h-[44px] flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                  poseDrawerOpen || hasActiveGhost
-                    ? "border-cyan-400/50 bg-cyan-400/15 text-cyan-200"
-                    : "border-white/15 bg-white/5 text-neutral-200"
-                }`}
+                className="min-h-[44px] flex-1 truncate rounded-lg border border-white/10 bg-[#121214] px-3 py-2 font-mono text-[11px] uppercase tracking-wider text-[#F4F4F5] hover:border-white/25 cursor-pointer"
               >
-                Change Pose/Inspo
+                {activePoseLabel}
               </button>
 
-              {/* Large Circular Native Shutter Button */}
+              {/* Concentric Mechanical Shutter Button */}
               <button
                 type="button"
                 aria-label="Capture Shot"
                 disabled={!isCameraActive || countdown !== null}
                 onClick={handleCaptureClick}
-                className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-4 border-white bg-white/15 transition active:scale-95 disabled:opacity-40 cursor-pointer"
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-white/80 bg-black/60 transition active:scale-95 disabled:opacity-35 cursor-pointer"
               >
-                <span className="h-12 w-12 rounded-full bg-white flex items-center justify-center font-mono text-sm font-bold text-neutral-950">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F4F4F5] font-mono text-xs font-semibold tabular-nums text-black">
                   {countdown !== null ? countdown : ""}
                 </span>
               </button>
@@ -1723,75 +1696,72 @@ export default function CameraViewfinder({
                 type="button"
                 disabled={!isCameraActive || isAnalyzing}
                 onClick={() => void captureAndCoach()}
-                className="min-h-[44px] flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-45 cursor-pointer"
+                className="min-h-[44px] flex-1 rounded-lg bg-[#F59E0B] px-3 py-2 font-mono text-[11px] font-medium uppercase tracking-wider text-black transition hover:bg-[#F59E0B]/90 disabled:opacity-45 cursor-pointer"
               >
-                {isAnalyzing ? "Coaching..." : "Snap & Coach"}
+                {isAnalyzing ? "ANALYZING..." : "COACH SHOT"}
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* Inline Mode: Strictly 3-Button Bottom Dock */}
+      {/* Inline Hardware Shutter Dock */}
       {!isFullScreen && (
         <>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#121214] px-3.5 py-2.5">
             <button
               type="button"
               onClick={() => setPoseDrawerOpen((prev) => !prev)}
-              className={`min-h-[44px] rounded-xl border px-3 py-2.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+              className={`min-h-[44px] flex-1 truncate rounded-lg border px-3 py-2 font-mono text-[11px] uppercase tracking-wider transition cursor-pointer ${
                 poseDrawerOpen || hasActiveGhost
-                  ? "border-cyan-400/50 bg-cyan-400/10 text-cyan-200"
-                  : "border-neutral-800 bg-neutral-900/70 text-neutral-200 hover:border-neutral-600"
+                  ? "border-[#F59E0B]/60 bg-[#F59E0B]/10 text-[#F59E0B]"
+                  : "border-white/10 bg-[#0A0A0B] text-[#F4F4F5] hover:border-white/25"
               }`}
             >
-              Pose &amp; Inspo {poseDrawerOpen ? "▴" : "▾"}
+              {activePoseLabel} {poseDrawerOpen ? "▴" : "▾"}
+            </button>
+
+            {/* Concentric Mechanical Shutter Button */}
+            <button
+              type="button"
+              aria-label="Capture Shot"
+              disabled={!isCameraActive || countdown !== null}
+              onClick={handleCaptureClick}
+              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-white/80 bg-[#0A0A0B] transition active:scale-95 disabled:opacity-35 cursor-pointer"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F4F4F5] font-mono text-xs font-semibold tabular-nums text-black">
+                {countdown !== null ? countdown : ""}
+              </span>
             </button>
 
             <button
               type="button"
               disabled={!isCameraActive || isAnalyzing}
               onClick={() => void captureAndCoach()}
-              className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2.5 text-xs sm:text-sm font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500 cursor-pointer"
+              className="min-h-[44px] flex-1 rounded-lg bg-[#F59E0B] px-3 py-2 font-mono text-[11px] font-medium uppercase tracking-wider text-black transition hover:bg-[#F59E0B]/90 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-[#8E8E93] cursor-pointer"
             >
-              {isAnalyzing ? (
-                <>
-                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-950 border-t-transparent" />
-                  Coaching...
-                </>
-              ) : (
-                "Snap & Coach"
-              )}
-            </button>
-
-            <button
-              type="button"
-              disabled={!isCameraActive || countdown !== null}
-              onClick={handleCaptureClick}
-              className="min-h-[44px] rounded-xl border border-neutral-700 bg-neutral-900 px-3 py-2.5 text-xs sm:text-sm font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-            >
-              {countdown !== null ? `${countdown}s...` : "Capture Shot"}
+              {isAnalyzing ? "ANALYZING..." : "COACH SHOT"}
             </button>
           </div>
 
           {poseDrawerOpen && renderPoseDrawerContent()}
 
-          {/* Dismissible Post-Capture Bar */}
+          {/* Dismissible Post-Capture Strip */}
           {capturedShot && (
-            <div className="rounded-2xl border border-cyan-400/30 bg-neutral-900/70 p-3 space-y-2.5">
+            <div className="rounded-lg border border-white/10 bg-[#121214] p-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={capturedShot.fullDataUrl}
                     alt="Clean captured shot"
-                    className="h-10 w-14 shrink-0 rounded-lg border border-neutral-800 object-cover"
+                    className="h-10 w-14 shrink-0 rounded border border-white/10 object-cover"
                   />
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-cyan-300">
-                      Clean Shot Ready
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-[#F4F4F5]">
+                      Clean Shutter Capture
                     </p>
-                    <p className="font-mono text-[11px] text-neutral-400">
+                    <p className="font-mono text-[11px] tabular-nums text-[#8E8E93]">
                       {capturedShot.width} × {capturedShot.height}px
                     </p>
                   </div>
@@ -1800,7 +1770,7 @@ export default function CameraViewfinder({
                   <button
                     type="button"
                     onClick={() => setMirrorSave((prev) => !prev)}
-                    className="rounded-lg border border-neutral-700 bg-neutral-950 px-2 py-1 text-[11px] text-neutral-300 hover:border-neutral-500 cursor-pointer"
+                    className="rounded border border-white/10 bg-[#0A0A0B] px-2 py-1 font-mono text-[10px] uppercase text-[#8E8E93] hover:text-[#F4F4F5] cursor-pointer"
                   >
                     Mirror Save: {mirrorSave ? "On" : "Off"}
                   </button>
@@ -1808,7 +1778,7 @@ export default function CameraViewfinder({
                     type="button"
                     aria-label="Dismiss captured photo"
                     onClick={() => setCapturedShot(null)}
-                    className="rounded-lg border border-neutral-700 px-2.5 py-1 text-xs text-neutral-400 transition hover:border-neutral-500 hover:text-neutral-100 cursor-pointer"
+                    className="rounded border border-white/10 px-2 py-1 text-xs text-[#8E8E93] hover:text-white cursor-pointer"
                   >
                     ×
                   </button>
@@ -1819,16 +1789,16 @@ export default function CameraViewfinder({
                 <button
                   type="button"
                   onClick={() => void handleDownloadShot()}
-                  className="min-h-[44px] flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
+                  className="min-h-[40px] flex-1 rounded-lg border border-white/10 bg-[#0A0A0B] px-3 py-1.5 text-xs font-medium text-[#F4F4F5] transition hover:border-white/25 cursor-pointer"
                 >
-                  Download Photo
+                  Download
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleShareShot()}
-                  className="min-h-[44px] flex-1 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/20 cursor-pointer"
+                  className="min-h-[40px] flex-1 rounded-lg border border-white/10 bg-[#0A0A0B] px-3 py-1.5 text-xs font-medium text-[#F4F4F5] transition hover:border-white/25 cursor-pointer"
                 >
-                  Share Shot
+                  Share
                 </button>
                 <button
                   type="button"
@@ -1843,7 +1813,7 @@ export default function CameraViewfinder({
                       shootMode
                     )
                   }
-                  className="min-h-[44px] w-full sm:w-auto sm:flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                  className="min-h-[40px] w-full sm:w-auto sm:flex-1 rounded-lg bg-[#F59E0B] px-3 py-1.5 text-xs font-medium text-black transition hover:bg-[#F59E0B]/90 disabled:opacity-50 cursor-pointer"
                 >
                   Coach This Shot
                 </button>
@@ -1852,7 +1822,7 @@ export default function CameraViewfinder({
               {shareToast && (
                 <p
                   role="status"
-                  className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200"
+                  className="font-mono text-[11px] text-[#22C55E]"
                 >
                   {shareToast}
                 </p>

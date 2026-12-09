@@ -56,45 +56,42 @@ export default function PolishShotBar({
       className={
         compact
           ? "w-full space-y-1.5 border-t border-white/10 pt-2"
-          : "rounded-xl border border-neutral-800 bg-neutral-950/60 p-3.5 space-y-2.5"
+          : "border-b border-white/10 py-3 space-y-2"
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-          Polish Your Shot
+        <span className="font-mono text-[10px] uppercase tracking-wider text-[#8E8E93]">
+          Post-Shot Export
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => void handleOpenEditor("https://edit.photo/")}
-            className="min-h-[36px] rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-100 transition hover:border-cyan-400/50 hover:text-cyan-200 cursor-pointer"
+            className="min-h-[34px] rounded border border-white/10 bg-[#121214] px-2.5 py-1 font-mono text-[11px] text-[#F4F4F5] transition hover:border-[#F59E0B] hover:text-[#F59E0B] cursor-pointer"
           >
-            Edit in Edit.photo ↗
+            Edit.photo ↗
           </button>
           <button
             type="button"
             onClick={() => void handleOpenEditor("https://www.photopea.com/")}
-            className="min-h-[36px] rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-100 transition hover:border-amber-400/50 hover:text-amber-200 cursor-pointer"
+            className="min-h-[34px] rounded border border-white/10 bg-[#121214] px-2.5 py-1 font-mono text-[11px] text-[#F4F4F5] transition hover:border-[#F59E0B] hover:text-[#F59E0B] cursor-pointer"
           >
-            Edit in Photopea ↗
+            Photopea ↗
           </button>
           {canMobileShare && (
             <button
               type="button"
               onClick={() => void handleMobileAppShare()}
-              className="min-h-[36px] rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20 cursor-pointer"
+              className="min-h-[34px] rounded border border-white/15 bg-[#121214] px-2.5 py-1 font-mono text-[11px] text-[#F4F4F5] transition hover:border-white/30 cursor-pointer"
             >
-              Open in Mobile App
+              Share
             </button>
           )}
         </div>
       </div>
 
       {toast && (
-        <p
-          role="status"
-          className="rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-1.5 text-xs text-cyan-200"
-        >
+        <p role="status" className="font-mono text-[11px] text-[#F59E0B]">
           {toast}
         </p>
       )}

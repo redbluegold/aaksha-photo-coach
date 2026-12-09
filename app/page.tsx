@@ -163,7 +163,8 @@ export default function Home() {
       imageBase64: string,
       mimeType: string,
       poseName?: string,
-      inspoImage?: string
+      inspoImage?: string,
+      isSelfieMode?: boolean
     ) => {
       setIsAnalyzing(true);
       setError(null);
@@ -180,6 +181,7 @@ export default function Home() {
             mimeType,
             poseName,
             inspoImage,
+            isSelfieMode,
             previousVoiceCues: recentVoiceCuesRef.current,
           }),
         });
@@ -343,7 +345,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            STUDIO V5.1 • IN-MEMORY ONLY
+            STUDIO V5.3 • IN-MEMORY ONLY
           </span>
         </div>
       </header>
@@ -396,6 +398,7 @@ export default function Home() {
               <CameraViewfinder
                 isAnalyzing={isAnalyzing}
                 latestCue={latestCue}
+                latestScore={feedback?.composition_score ?? null}
                 onAnalyzeFrame={analyzePayload}
                 onSwitchToUpload={() => setStudioMode("upload")}
               />

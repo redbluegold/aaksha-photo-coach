@@ -1,8 +1,37 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { POSE_PRESETS, type PosePreset } from "@/lib/poses";
-import { processInspoPhoto, type ProcessedInspo } from "@/lib/edgeGhost";
+import {
+  POSE_CATEGORIES,
+  POSE_PRESETS,
+  type PoseCategory,
+  type PosePreset,
+} from "@/lib/poses";
+import {
+  generateEdgeGhost,
+  processInspoPhoto,
+  type ProcessedInspo,
+} from "@/lib/edgeGhost";
+
+interface InspoSearchItem {
+  id: string;
+  title: string;
+  thumbUrl: string;
+}
+
+const QUICK_INSPO_CHIPS = [
+  "Street Portrait",
+  "Cafe Window",
+  "Golden Hour",
+  "Architecture Frame",
+  "Sitting Pose",
+];
+
+const SELFIE_FRIENDLY_IDS = new Set([
+  "golden-hour-selfie",
+  "editorial-portrait",
+  "hand-on-chin",
+]);
 
 export type CameraFacingMode = "user" | "environment";
 export type GhostOpacity = 0.4 | 0.7 | 0;
@@ -15,11 +44,13 @@ export interface LiveVoiceCue {
 interface CameraViewfinderProps {
   isAnalyzing: boolean;
   latestCue: LiveVoiceCue | null;
+  latestScore?: number | null;
   onAnalyzeFrame: (
     base64: string,
     mimeType: string,
     poseName?: string,
-    inspoImage?: string
+    inspoImage?: string,
+    isSelfieMode?: boolean
   ) => Promise<void>;
   onSwitchToUpload: () => void;
 }
@@ -99,6 +130,7 @@ const HUD_PILL_BASE =
 export default function CameraViewfinder({
   isAnalyzing,
   latestCue,
+  latestScore,
   onAnalyzeFrame,
   onSwitchToUpload,
 }: CameraViewfinderProps) {
@@ -112,6 +144,9 @@ export default function CameraViewfinder({
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("user");
+  const [selfieMode, setSelfieMode] = useState(false);
+  const [mirrorSave, setMirrorSave] = useState(false);
+  const [isFullScreen, setIsFullScreen] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [autoCoach, setAutoCoach] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -121,9 +156,18 @@ export default function CameraViewfinder({
   const [capturedShot, setCapturedShot] = useState<CapturedShot | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [poseDrawerOpen, setPoseDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<"poses" | "search" | "upload">(
+    "poses"
+  );
+  const [poseCategory, setPoseCategory] = useState<"All" | PoseCategory>("All");
   const [selectedPoseId, setSelectedPoseId] = useState<string | null>(null);
   const [customInspo, setCustomInspo] = useState<ProcessedInspo | null>(null);
   const [isProcessingInspo, setIsProcessingInspo] = useState(false);
+  const [inspoQuery, setInspoQuery] = useState("");
+  const [inspoResults, setInspoResults] = useState<InspoSearchItem[]>([]);
+  const [isSearchingInspo, setIsSearchingInspo] = useState(false);
+  const [inspoSearchError, setInspoSearchError] = useState<string | null>(null);
+  const [loadingInspoId, setLoadingInspoId] = useState<string | null>(null);
   const [pipCollapsed, setPipCollapsed] = useState(false);
   const [ghostOpacity, setGhostOpacity] = useState<GhostOpacity>(0.4);
   const [mirrorGhost, setMirrorGhost] = useState(false);
@@ -132,6 +176,8 @@ export default function CameraViewfinder({
   const activePose: PosePreset | null =
     POSE_PRESETS.find((p) => p.id === selectedPoseId) ?? null;
   const hasActiveGhost = Boolean(activePose || customInspo);
+  const isMirroredPreview = selfieMode || facingMode === "user";
+  const effectiveMirrorGhost = selfieMode ? !mirrorGhost : mirrorGhost;
 
   useEffect(() => {
     isAnalyzingRef.current = isAnalyzing;
@@ -161,6 +207,39 @@ export default function CameraViewfinder({
     setIsCameraActive(false);
     setAutoCoach(false);
   }, [clearCountdown, stopTracks]);
+
+  const enterFullScreen = useCallback(() => {
+    setIsFullScreen(true);
+    setPoseDrawerOpen(false);
+    try {
+      void document.documentElement.requestFullscreen?.();
+    } catch {
+      // Ignore fullscreen API restrictions on iOS Safari
+    }
+  }, []);
+
+  const exitFullScreen = useCallback(() => {
+    setIsFullScreen(false);
+    setPoseDrawerOpen(false);
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.();
+      }
+    } catch {
+      // Ignore fullscreen exit errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isFullScreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        exitFullScreen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isFullScreen, exitFullScreen]);
 
   const startCamera = useCallback(
     async (targetFacing: CameraFacingMode) => {
@@ -237,6 +316,13 @@ export default function CameraViewfinder({
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
+      try {
+        if (typeof document !== "undefined" && document.fullscreenElement) {
+          void document.exitFullscreen?.();
+        }
+      } catch {
+        // Ignore
+      }
     };
   }, [clearCountdown, stopTracks]);
 
@@ -276,8 +362,27 @@ export default function CameraViewfinder({
     const nextFacing: CameraFacingMode =
       facingMode === "user" ? "environment" : "user";
     setFacingMode(nextFacing);
+    if (nextFacing === "environment" && selfieMode) {
+      setSelfieMode(false);
+    }
     if (isCameraActive) {
       await startCamera(nextFacing);
+    }
+  };
+
+  const handleToggleSelfieMode = async () => {
+    const next = !selfieMode;
+    setSelfieMode(next);
+    if (next) {
+      if (poseCategory === "All") {
+        setPoseCategory("Portrait");
+      }
+      if (facingMode !== "user") {
+        setFacingMode("user");
+        if (isCameraActive) {
+          await startCamera("user");
+        }
+      }
     }
   };
 
@@ -310,9 +415,10 @@ export default function CameraViewfinder({
       base64,
       "image/jpeg",
       customInspo ? "Custom Inspo" : activePose?.name,
-      customInspo?.inspoBase64
+      customInspo?.inspoBase64,
+      selfieMode
     );
-  }, [isCameraActive, onAnalyzeFrame, activePose, customInspo]);
+  }, [isCameraActive, onAnalyzeFrame, activePose, customInspo, selfieMode]);
 
   const handleInspoUpload = useCallback(async (file: File) => {
     if (!file.type.startsWith("image/")) {
@@ -339,6 +445,78 @@ export default function CameraViewfinder({
     }
   }, []);
 
+  const handleSearchInspo = useCallback(async (queryText: string) => {
+    const trimmed = queryText.trim();
+    if (trimmed.length < 2) {
+      setInspoSearchError("Enter at least 2 characters to search.");
+      return;
+    }
+
+    setIsSearchingInspo(true);
+    setInspoSearchError(null);
+
+    try {
+      const res = await fetch("/api/inspo-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: trimmed }),
+      });
+
+      const data = (await res.json()) as {
+        results?: InspoSearchItem[];
+        error?: string;
+      };
+
+      if (!res.ok) {
+        throw new Error(data.error || "Inspiration search failed.");
+      }
+
+      const items = data.results ?? [];
+      setInspoResults(items);
+      if (items.length === 0) {
+        setInspoSearchError("No photos found for that vibe. Try another keyword.");
+      }
+    } catch (err) {
+      setInspoSearchError(
+        err instanceof Error ? err.message : "Could not search inspiration."
+      );
+    } finally {
+      setIsSearchingInspo(false);
+    }
+  }, []);
+
+  const handleSelectInspoResult = useCallback(async (item: InspoSearchItem) => {
+    setLoadingInspoId(item.id);
+    setInspoSearchError(null);
+    setCameraError(null);
+
+    try {
+      const proxyRes = await fetch(
+        `/api/inspo-proxy?url=${encodeURIComponent(item.thumbUrl)}`
+      );
+      const proxyData = (await proxyRes.json()) as {
+        dataUrl?: string;
+        error?: string;
+      };
+
+      if (!proxyRes.ok || !proxyData.dataUrl) {
+        throw new Error(proxyData.error || "Could not load reference image.");
+      }
+
+      const processed = await generateEdgeGhost(proxyData.dataUrl);
+      setCustomInspo(processed);
+      setSelectedPoseId(null);
+      setPipCollapsed(false);
+      setGhostOpacity((prev) => (prev === 0 ? 0.4 : prev));
+    } catch (err) {
+      setInspoSearchError(
+        err instanceof Error ? err.message : "Could not generate edge ghost."
+      );
+    } finally {
+      setLoadingInspoId(null);
+    }
+  }, []);
+
   const cycleGhostOpacity = () => {
     setGhostOpacity((prev) => (prev === 0.4 ? 0.7 : prev === 0.7 ? 0 : 0.4));
   };
@@ -354,6 +532,7 @@ export default function CameraViewfinder({
     playShutterClick();
     window.setTimeout(() => setIsFlashing(false), 180);
 
+    // Un-mirrored, true-to-life frame by default
     const fullCanvas = document.createElement("canvas");
     fullCanvas.width = video.videoWidth;
     fullCanvas.height = video.videoHeight;
@@ -418,13 +597,17 @@ export default function CameraViewfinder({
           resolve(null);
           return;
         }
+        if (mirrorSave) {
+          ctx.translate(canvas.width, 0);
+          ctx.scale(-1, 1);
+        }
         ctx.drawImage(img, 0, 0);
         canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.92);
       };
       img.onerror = () => resolve(null);
       img.src = capturedShot.fullDataUrl;
     });
-  }, [capturedShot]);
+  }, [capturedShot, mirrorSave]);
 
   const triggerBlobDownload = useCallback((blob: Blob) => {
     const url = URL.createObjectURL(blob);
@@ -506,18 +689,291 @@ export default function CameraViewfinder({
     };
   }, [autoCoach, isCameraActive, captureAndCoach]);
 
+  const renderPoseDrawerContent = () => (
+    <div className="rounded-2xl border border-neutral-800/90 bg-neutral-900/95 p-3.5 space-y-3 backdrop-blur-md">
+      <div className="flex items-center justify-between gap-2">
+        <div className="grid flex-1 grid-cols-3 gap-1 rounded-xl border border-neutral-800 bg-neutral-950/70 p-1">
+          <button
+            type="button"
+            onClick={() => setDrawerTab("poses")}
+            className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+              drawerTab === "poses"
+                ? "bg-cyan-400/20 text-cyan-200 border border-cyan-400/40"
+                : "text-neutral-400 hover:text-neutral-200"
+            }`}
+          >
+            Pose Guides ({POSE_PRESETS.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerTab("search")}
+            className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+              drawerTab === "search"
+                ? "bg-cyan-400/20 text-cyan-200 border border-cyan-400/40"
+                : "text-neutral-400 hover:text-neutral-200"
+            }`}
+          >
+            Search Inspo
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerTab("upload")}
+            className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+              drawerTab === "upload"
+                ? "bg-cyan-400/20 text-cyan-200 border border-cyan-400/40"
+                : "text-neutral-400 hover:text-neutral-200"
+            }`}
+          >
+            Upload Own
+          </button>
+        </div>
+
+        {isFullScreen && (
+          <button
+            type="button"
+            onClick={() => setPoseDrawerOpen(false)}
+            className="rounded-lg border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 hover:text-white cursor-pointer"
+          >
+            Done
+          </button>
+        )}
+      </div>
+
+      {/* Tab 1: Pose Guides (12) */}
+      {drawerTab === "poses" && (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(["All", ...POSE_CATEGORIES] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setPoseCategory(cat)}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                  poseCategory === cat
+                    ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                    : "border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+            {selfieMode && (
+              <span className="ml-auto rounded-full border border-emerald-400/40 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                Selfie Picks ★
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pr-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedPoseId(null);
+                setCustomInspo(null);
+              }}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                selectedPoseId === null && !customInspo
+                  ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                  : "border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
+              }`}
+            >
+              Off
+            </button>
+
+            {POSE_PRESETS.filter(
+              (p) => poseCategory === "All" || p.category === poseCategory
+            ).map((pose) => {
+              const isSelected = selectedPoseId === pose.id && !customInspo;
+              const isSelfiePick = selfieMode && SELFIE_FRIENDLY_IDS.has(pose.id);
+              return (
+                <button
+                  key={pose.id}
+                  type="button"
+                  onClick={() => {
+                    setCustomInspo(null);
+                    setSelectedPoseId(pose.id);
+                    if (ghostOpacity === 0) setGhostOpacity(0.4);
+                  }}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    isSelected
+                      ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-200"
+                      : isSelfiePick
+                      ? "border-emerald-400/45 bg-emerald-400/10 text-emerald-200 hover:border-emerald-400"
+                      : "border-neutral-800 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600 hover:text-white"
+                  }`}
+                >
+                  {isSelfiePick ? `★ ${pose.name}` : pose.name}
+                </button>
+              );
+            })}
+          </div>
+
+          {activePose && !customInspo && (
+            <p className="text-xs leading-relaxed text-neutral-400">
+              <span className="font-medium text-cyan-300">
+                {activePose.category}:
+              </span>{" "}
+              {activePose.tip}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Tab 2: Search Inspo */}
+      {drawerTab === "search" && (
+        <div className="space-y-2.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSearchInspo(inspoQuery);
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              value={inspoQuery}
+              onChange={(e) => setInspoQuery(e.target.value)}
+              placeholder='Describe a photo vibe, e.g. "sunny cafe window portrait"...'
+              className="min-w-0 flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-cyan-400/60 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={isSearchingInspo}
+              className="min-h-[38px] shrink-0 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-cyan-300 disabled:opacity-50 cursor-pointer"
+            >
+              {isSearchingInspo ? "Searching..." : "Find Shots"}
+            </button>
+          </form>
+
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_INSPO_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={isSearchingInspo}
+                onClick={() => {
+                  setInspoQuery(chip);
+                  void handleSearchInspo(chip);
+                }}
+                className="rounded-full border border-neutral-800 bg-neutral-950/70 px-2.5 py-1 text-[11px] text-neutral-300 transition hover:border-cyan-400/50 hover:text-cyan-200 cursor-pointer disabled:opacity-50"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+
+          {inspoSearchError && (
+            <p className="text-xs text-rose-300">{inspoSearchError}</p>
+          )}
+
+          {inspoResults.length > 0 && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 max-h-44 overflow-y-auto">
+              {inspoResults.map((item) => {
+                const isLoadingThis = loadingInspoId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={Boolean(loadingInspoId)}
+                    onClick={() => void handleSelectInspoResult(item)}
+                    className="group relative overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 text-left transition hover:border-cyan-400/60 cursor-pointer disabled:opacity-60"
+                  >
+                    <div className="aspect-[4/3] w-full overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={item.thumbUrl}
+                        alt={item.title}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    </div>
+                    {isLoadingThis && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/70">
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-cyan-300 border-t-transparent" />
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Upload Own */}
+      {drawerTab === "upload" && (
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            disabled={isProcessingInspo}
+            onClick={() => inspoInputRef.current?.click()}
+            className="min-h-[44px] w-full rounded-xl border border-dashed border-cyan-400/45 bg-cyan-400/5 px-4 py-2.5 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400/80 hover:bg-cyan-400/10 disabled:opacity-50 cursor-pointer"
+          >
+            {isProcessingInspo
+              ? "Extracting Cyan Edge-Ghost..."
+              : "Choose Inspiration Photo from Device"}
+          </button>
+          <p className="text-xs leading-relaxed text-neutral-400">
+            AAKSHA extracts a transparent Sobel edge-ghost onto your live
+            viewfinder and compares your framing &amp; posture side-by-side.
+          </p>
+        </div>
+      )}
+
+      {/* Shoot in Full Screen CTA when a pose or inspo is active */}
+      {hasActiveGhost && !isFullScreen && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/80 pt-2.5">
+          <p className="text-xs text-cyan-200/90">
+            {customInspo ? "Custom Inspo active" : `${activePose?.name} active`}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (!isCameraActive) {
+                void startCamera(facingMode);
+              }
+              enterFullScreen();
+            }}
+            className="rounded-xl bg-cyan-400 px-3.5 py-1.5 text-xs font-semibold text-neutral-950 transition hover:bg-cyan-300 cursor-pointer"
+          >
+            Shoot in Full Screen →
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-3">
-      {/* Pro Camera Viewfinder with Glassmorphic Top-Corner HUD */}
-      <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950">
+      <input
+        ref={inspoInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleInspoUpload(file);
+        }}
+      />
+
+      {/* Persistent Viewfinder Container (Switches seamlessly between Inline & Full-Screen) */}
+      <div
+        className={
+          isFullScreen
+            ? "fixed inset-0 z-50 h-dvh w-screen bg-black overflow-hidden flex flex-col justify-between pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]"
+            : "relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950"
+        }
+      >
+        {/* Full-Bleed Live Video */}
         <video
           ref={videoRef}
           playsInline
           autoPlay
           muted
-          className={`h-full w-full object-cover ${
-            facingMode === "user" ? "-scale-x-100" : ""
-          } ${isCameraActive ? "opacity-100" : "opacity-0"}`}
+          className={`object-cover ${
+            isFullScreen ? "absolute inset-0 h-full w-full" : "h-full w-full"
+          } ${isMirroredPreview ? "scale-x-[-1]" : ""} ${
+            isCameraActive ? "opacity-100" : "opacity-0"
+          }`}
         />
 
         {/* Rule-of-Thirds (3x3) Grid Overlay */}
@@ -544,7 +1000,7 @@ export default function CameraViewfinder({
               viewBox="0 0 300 400"
               fill="none"
               className={`h-full w-auto max-w-full drop-shadow-[0_0_6px_rgba(0,0,0,0.85)] ${
-                mirrorGhost ? "-scale-x-100" : ""
+                effectiveMirrorGhost ? "-scale-x-100" : ""
               }`}
             >
               <defs>
@@ -618,154 +1074,225 @@ export default function CameraViewfinder({
               src={customInspo.edgeGhostPngUrl}
               alt=""
               className={`h-full w-full object-contain drop-shadow-[0_0_6px_rgba(34,211,238,0.55)] ${
-                mirrorGhost ? "-scale-x-100" : ""
+                effectiveMirrorGhost ? "-scale-x-100" : ""
               }`}
             />
           </div>
         )}
 
-        {/* Top-Left HUD: Live Badge + Stop Camera + Collapsible Reference PiP */}
-        <div className="absolute left-2.5 top-2.5 z-10 flex flex-col items-start gap-2">
-          {isCameraActive && (
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/60 px-2.5 py-1 font-mono text-[11px] text-neutral-200 backdrop-blur-md">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                LIVE
-              </span>
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="rounded-full border border-rose-400/30 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-rose-200 backdrop-blur-md transition hover:bg-rose-500/20 cursor-pointer"
-              >
-                Stop
-              </button>
-            </div>
-          )}
-
-          {customInspo && (
-            <div className="max-w-[116px] rounded-xl border border-cyan-400/40 bg-black/75 p-1.5 shadow-lg backdrop-blur-md">
-              <div className="flex items-center justify-between gap-1 px-1 pb-1">
+        {/* Top Floating HUD */}
+        <div
+          className={
+            isFullScreen
+              ? "relative z-20 flex items-start justify-between gap-2 px-3 pt-2"
+              : "contents"
+          }
+        >
+          {/* Top-Left HUD: Live/Exit + Reference PiP */}
+          <div
+            className={
+              isFullScreen
+                ? "flex flex-col items-start gap-2"
+                : "absolute left-2.5 top-2.5 z-10 flex flex-col items-start gap-2"
+            }
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isFullScreen && (
                 <button
                   type="button"
-                  onClick={() => setPipCollapsed((prev) => !prev)}
-                  className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                  onClick={exitFullScreen}
+                  className={`${HUD_PILL_BASE} border-white/20 text-white hover:bg-white/15`}
                 >
-                  {pipCollapsed ? "Inspo +" : "Inspo −"}
+                  ✕ Exit
                 </button>
-                <button
-                  type="button"
-                  aria-label="Remove inspiration photo"
-                  onClick={() => setCustomInspo(null)}
-                  className="flex h-4 w-4 items-center justify-center rounded text-xs leading-none text-neutral-400 hover:bg-neutral-800 hover:text-white cursor-pointer"
-                >
-                  ×
-                </button>
-              </div>
-              {!pipCollapsed && (
-                <div className="overflow-hidden rounded-lg border border-white/10 bg-neutral-950">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={customInspo.inspoPreviewUrl}
-                    alt="Inspiration reference"
-                    className="aspect-[4/3] w-full object-cover"
-                  />
-                </div>
+              )}
+              {isCameraActive && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/60 px-2.5 py-1 font-mono text-[11px] text-neutral-200 backdrop-blur-md">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    LIVE
+                  </span>
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="rounded-full border border-rose-400/30 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-rose-200 backdrop-blur-md transition hover:bg-rose-500/20 cursor-pointer"
+                  >
+                    Stop
+                  </button>
+                </>
               )}
             </div>
-          )}
-        </div>
 
-        {/* Top-Right HUD: Glassmorphic Camera & Ghost Pills */}
-        <div className="absolute right-2.5 top-2.5 z-10 flex max-w-[68%] flex-wrap justify-end gap-1.5">
-          <button
-            type="button"
-            onClick={() => void handleFlipCamera()}
-            className={`${HUD_PILL_BASE} text-neutral-200 hover:border-white/25`}
+            {customInspo && (
+              <div className="max-w-[132px] rounded-xl border border-cyan-400/40 bg-black/75 p-1.5 shadow-lg backdrop-blur-md">
+                <div className="flex items-center justify-between gap-1 px-1 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setPipCollapsed((prev) => !prev)}
+                    className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                  >
+                    {pipCollapsed ? "Inspo +" : "Inspo −"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Remove inspiration photo"
+                    onClick={() => setCustomInspo(null)}
+                    className="flex h-4 w-4 items-center justify-center rounded text-xs leading-none text-neutral-400 hover:bg-neutral-800 hover:text-white cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+                {!pipCollapsed && (
+                  <div className="space-y-1.5">
+                    <div className="overflow-hidden rounded-lg border border-white/10 bg-neutral-950">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={customInspo.inspoPreviewUrl}
+                        alt="Inspiration reference"
+                        className="aspect-[4/3] w-full object-cover"
+                      />
+                    </div>
+                    {!isFullScreen && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isCameraActive) {
+                            void startCamera(facingMode);
+                          }
+                          enterFullScreen();
+                        }}
+                        className="w-full rounded-lg bg-cyan-400/90 px-1.5 py-1 text-[10px] font-semibold text-neutral-950 transition hover:bg-cyan-300 cursor-pointer"
+                      >
+                        Shoot in Full Screen →
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Top-Right HUD: Glassmorphic Camera, Selfie & Full-Screen Pills */}
+          <div
+            className={
+              isFullScreen
+                ? "flex max-w-[72%] flex-wrap justify-end gap-1.5"
+                : "absolute right-2.5 top-2.5 z-10 flex max-w-[72%] flex-wrap justify-end gap-1.5"
+            }
           >
-            {facingMode === "user" ? "Front" : "Rear"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowGrid((prev) => !prev)}
-            className={`${HUD_PILL_BASE} ${
-              showGrid
-                ? "border-amber-400/40 text-amber-200"
-                : "text-neutral-400 hover:text-neutral-200"
-            }`}
-          >
-            Grid {showGrid ? "3×3" : "Off"}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleVoice}
-            className={`${HUD_PILL_BASE} ${
-              voiceEnabled
-                ? "border-emerald-400/40 text-emerald-200"
-                : "text-neutral-400 hover:text-neutral-200"
-            }`}
-          >
-            Voice {voiceEnabled ? "On" : "Mute"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTimerEnabled((prev) => !prev)}
-            className={`${HUD_PILL_BASE} ${
-              timerEnabled
-                ? "border-cyan-400/40 text-cyan-200"
-                : "text-neutral-400 hover:text-neutral-200"
-            }`}
-          >
-            3s {timerEnabled ? "On" : "Off"}
-          </button>
-
-          {isCameraActive && (
             <button
               type="button"
-              onClick={() => setAutoCoach((prev) => !prev)}
+              onClick={() => void handleToggleSelfieMode()}
               className={`${HUD_PILL_BASE} ${
-                autoCoach
-                  ? "border-amber-400/50 text-amber-200"
+                selfieMode
+                  ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+                  : "text-neutral-300 hover:border-white/25"
+              }`}
+            >
+              Selfie {selfieMode ? "On" : "Off"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleFlipCamera()}
+              className={`${HUD_PILL_BASE} text-neutral-200 hover:border-white/25`}
+            >
+              {facingMode === "user" ? "Front" : "Rear"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowGrid((prev) => !prev)}
+              className={`${HUD_PILL_BASE} ${
+                showGrid
+                  ? "border-amber-400/40 text-amber-200"
                   : "text-neutral-400 hover:text-neutral-200"
               }`}
             >
-              Auto 12s
+              Grid {showGrid ? "3×3" : "Off"}
             </button>
-          )}
 
-          {hasActiveGhost && (
-            <>
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              className={`${HUD_PILL_BASE} ${
+                voiceEnabled
+                  ? "border-emerald-400/40 text-emerald-200"
+                  : "text-neutral-400 hover:text-neutral-200"
+              }`}
+            >
+              Voice {voiceEnabled ? "On" : "Mute"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTimerEnabled((prev) => !prev)}
+              className={`${HUD_PILL_BASE} ${
+                timerEnabled
+                  ? "border-cyan-400/40 text-cyan-200"
+                  : "text-neutral-400 hover:text-neutral-200"
+              }`}
+            >
+              3s {timerEnabled ? "On" : "Off"}
+            </button>
+
+            {isCameraActive && (
               <button
                 type="button"
-                onClick={cycleGhostOpacity}
-                className={`${HUD_PILL_BASE} border-cyan-400/35 text-cyan-200`}
-              >
-                Ghost {ghostLabel}
-              </button>
-              <button
-                type="button"
-                onClick={() => setMirrorGhost((prev) => !prev)}
+                onClick={() => setAutoCoach((prev) => !prev)}
                 className={`${HUD_PILL_BASE} ${
-                  mirrorGhost
-                    ? "border-cyan-400/45 text-cyan-200"
-                    : "text-neutral-300"
+                  autoCoach
+                    ? "border-amber-400/50 text-amber-200"
+                    : "text-neutral-400 hover:text-neutral-200"
                 }`}
               >
-                Mirror
+                Auto 12s
               </button>
-            </>
-          )}
+            )}
+
+            {hasActiveGhost && (
+              <>
+                <button
+                  type="button"
+                  onClick={cycleGhostOpacity}
+                  className={`${HUD_PILL_BASE} border-cyan-400/35 text-cyan-200`}
+                >
+                  Ghost {ghostLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMirrorGhost((prev) => !prev)}
+                  className={`${HUD_PILL_BASE} ${
+                    mirrorGhost
+                      ? "border-cyan-400/45 text-cyan-200"
+                      : "text-neutral-300"
+                  }`}
+                >
+                  Mirror
+                </button>
+              </>
+            )}
+
+            {!isFullScreen && (
+              <button
+                type="button"
+                aria-label="Enter full-screen camera mode"
+                onClick={enterFullScreen}
+                className={`${HUD_PILL_BASE} border-white/20 text-white hover:bg-white/15`}
+              >
+                [ ⛶ ]
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 3-Second Countdown Overlay */}
         {countdown !== null && (
           <div
             aria-live="assertive"
-            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-neutral-950/35 backdrop-blur-[1px]"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-neutral-950/35 backdrop-blur-[1px]"
           >
-            <span className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-amber-400/80 bg-neutral-950/80 font-mono text-4xl font-bold text-amber-300 shadow-lg">
+            <span className="flex h-24 w-24 items-center justify-center rounded-full border-2 border-amber-400/80 bg-neutral-950/80 font-mono text-5xl font-bold text-amber-300 shadow-lg">
               {countdown}
             </span>
           </div>
@@ -775,48 +1302,22 @@ export default function CameraViewfinder({
         {isFlashing && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-20 bg-white/85 transition-opacity duration-150"
+            className="pointer-events-none absolute inset-0 z-30 bg-white/85 transition-opacity duration-150"
           />
-        )}
-
-        {/* Compact Live Voice Cue Banner */}
-        {isCameraActive && latestCue && (
-          <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 z-10">
-            <div className="rounded-xl border border-amber-400/35 bg-black/75 px-3 py-2 backdrop-blur-md">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                Voice Cue
-              </p>
-              <p className="mt-0.5 text-sm font-medium leading-snug text-neutral-100">
-                &ldquo;{latestCue.text}&rdquo;
-              </p>
-            </div>
-          </div>
         )}
 
         {/* Idle / Error Overlay */}
         {!isCameraActive && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 text-center">
             {cameraError ? (
               <div className="max-w-sm space-y-3">
-                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-rose-500/40 bg-rose-500/10 text-rose-300">
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    className="h-5 w-5"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z"
-                    />
-                  </svg>
-                </div>
                 <p className="text-sm text-rose-200">{cameraError}</p>
                 <button
                   type="button"
-                  onClick={onSwitchToUpload}
+                  onClick={() => {
+                    if (isFullScreen) exitFullScreen();
+                    onSwitchToUpload();
+                  }}
                   className="min-h-[44px] inline-flex items-center justify-center rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
                 >
                   Switch to Upload Photo
@@ -843,206 +1344,260 @@ export default function CameraViewfinder({
             )}
           </div>
         )}
-      </div>
 
-      {/* Strictly 3-Button Bottom Dock */}
-      <div className="grid grid-cols-3 gap-2">
-        <button
-          type="button"
-          onClick={() => setPoseDrawerOpen((prev) => !prev)}
-          className={`min-h-[44px] rounded-xl border px-3 py-2.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-            poseDrawerOpen || hasActiveGhost
-              ? "border-cyan-400/50 bg-cyan-400/10 text-cyan-200"
-              : "border-neutral-800 bg-neutral-900/70 text-neutral-200 hover:border-neutral-600"
-          }`}
-        >
-          Pose &amp; Inspo {poseDrawerOpen ? "▴" : "▾"}
-        </button>
-
-        <button
-          type="button"
-          disabled={!isCameraActive || isAnalyzing}
-          onClick={() => void captureAndCoach()}
-          className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2.5 text-xs sm:text-sm font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500 cursor-pointer"
-        >
-          {isAnalyzing ? (
-            <>
-              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-950 border-t-transparent" />
-              Coaching...
-            </>
-          ) : (
-            "Snap & Coach"
-          )}
-        </button>
-
-        <button
-          type="button"
-          disabled={!isCameraActive || countdown !== null}
-          onClick={handleCaptureClick}
-          className="min-h-[44px] rounded-xl border border-neutral-700 bg-neutral-900 px-3 py-2.5 text-xs sm:text-sm font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-        >
-          {countdown !== null ? `${countdown}s...` : "Capture Shot"}
-        </button>
-      </div>
-
-      {/* Collapsible Pose & Inspo Drawer */}
-      {poseDrawerOpen && (
-        <div className="rounded-2xl border border-neutral-800/90 bg-neutral-900/50 p-3.5 space-y-3">
-          <input
-            ref={inspoInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleInspoUpload(file);
-            }}
-          />
-
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedPoseId(null);
-                setCustomInspo(null);
-              }}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-                selectedPoseId === null && !customInspo
-                  ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
-                  : "border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
-              }`}
-            >
-              Off
-            </button>
-
-            <button
-              type="button"
-              disabled={isProcessingInspo}
-              onClick={() => inspoInputRef.current?.click()}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer disabled:opacity-50 ${
-                customInspo
-                  ? "border-cyan-400/70 bg-cyan-400/20 text-cyan-100"
-                  : "border-dashed border-cyan-400/40 bg-cyan-400/5 text-cyan-300 hover:border-cyan-400/70 hover:bg-cyan-400/10"
-              }`}
-            >
-              {isProcessingInspo ? "Extracting..." : "Upload Inspo"}
-            </button>
-
-            {POSE_PRESETS.map((pose) => {
-              const isSelected = selectedPoseId === pose.id && !customInspo;
-              return (
-                <button
-                  key={pose.id}
-                  type="button"
-                  onClick={() => {
-                    setCustomInspo(null);
-                    setSelectedPoseId(pose.id);
-                    if (ghostOpacity === 0) setGhostOpacity(0.4);
-                  }}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-                    isSelected
-                      ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-200"
-                      : "border-neutral-800 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600 hover:text-white"
-                  }`}
-                >
-                  {pose.name}
-                </button>
-              );
-            })}
-          </div>
-
-          {customInspo ? (
-            <p className="text-xs leading-relaxed text-neutral-400">
-              <span className="font-medium text-cyan-300">
-                Custom Inspo Active:
-              </span>{" "}
-              Align with the cyan edge-ghost. Coaching compares your angle,
-              posture, and lighting directly against your reference.
-            </p>
-          ) : (
-            activePose && (
-              <p className="text-xs leading-relaxed text-neutral-400">
-                <span className="font-medium text-cyan-300">
-                  {activePose.category}:
-                </span>{" "}
-                {activePose.tip}
+        {/* Inline Mode: Compact Live Voice Cue Banner */}
+        {!isFullScreen && isCameraActive && latestCue && (
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 z-10">
+            <div className="rounded-xl border border-amber-400/35 bg-black/75 px-3 py-2 backdrop-blur-md">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                Voice Cue
               </p>
-            )
-          )}
-        </div>
-      )}
+              <p className="mt-0.5 text-sm font-medium leading-snug text-neutral-100">
+                &ldquo;{latestCue.text}&rdquo;
+              </p>
+            </div>
+          </div>
+        )}
 
-      {/* Dismissible Post-Capture Bar */}
-      {capturedShot && (
-        <div className="rounded-2xl border border-cyan-400/30 bg-neutral-900/70 p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={capturedShot.fullDataUrl}
-                alt="Clean captured shot"
-                className="h-10 w-14 shrink-0 rounded-lg border border-neutral-800 object-cover"
-              />
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-cyan-300">
-                  Clean Shot Ready
-                </p>
-                <p className="font-mono text-[11px] text-neutral-400">
-                  {capturedShot.width} × {capturedShot.height}px
+        {/* Full-Screen Mode Bottom Area: Floating Feedback Pill, Drawer, Post-Capture Pill & Native Camera Dock */}
+        {isFullScreen && (
+          <div className="relative z-20 mt-auto space-y-2.5 px-3 pb-4">
+            {/* Floating Live Voice Cue & Score Pill */}
+            {latestCue && (
+              <div className="mx-auto max-w-xl rounded-2xl border border-amber-400/35 bg-black/75 px-3.5 py-2.5 backdrop-blur-md">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                    Live Coaching
+                  </span>
+                  {typeof latestScore === "number" && (
+                    <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">
+                      {latestScore}/10
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-sm font-medium leading-snug text-white">
+                  &ldquo;{latestCue.text}&rdquo;
                 </p>
               </div>
+            )}
+
+            {/* Floating Pose & Inspo Drawer inside Full Screen */}
+            {poseDrawerOpen && (
+              <div className="mx-auto max-w-xl">{renderPoseDrawerContent()}</div>
+            )}
+
+            {/* Quick Post-Capture Pill inside Full Screen */}
+            {capturedShot && (
+              <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-400/35 bg-black/80 p-2 backdrop-blur-md">
+                <div className="flex items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={capturedShot.fullDataUrl}
+                    alt="Clean captured shot"
+                    className="h-10 w-12 rounded-lg border border-white/15 object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMirrorSave((prev) => !prev)}
+                    className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-neutral-200 cursor-pointer"
+                  >
+                    Mirror Save: {mirrorSave ? "On" : "Off"}
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadShot()}
+                    className="min-h-[38px] rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Download
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareShot()}
+                    className="min-h-[38px] rounded-xl bg-cyan-400 px-3 py-1.5 text-xs font-semibold text-neutral-950 cursor-pointer"
+                  >
+                    Share Shot
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss captured photo"
+                    onClick={() => setCapturedShot(null)}
+                    className="px-2 py-1 text-sm text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Native Camera Dock */}
+            <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/65 px-4 py-3 backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => setPoseDrawerOpen((prev) => !prev)}
+                className={`min-h-[44px] flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                  poseDrawerOpen || hasActiveGhost
+                    ? "border-cyan-400/50 bg-cyan-400/15 text-cyan-200"
+                    : "border-white/15 bg-white/5 text-neutral-200"
+                }`}
+              >
+                Change Pose/Inspo
+              </button>
+
+              {/* Large Circular Native Shutter Button */}
+              <button
+                type="button"
+                aria-label="Capture Shot"
+                disabled={!isCameraActive || countdown !== null}
+                onClick={handleCaptureClick}
+                className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-4 border-white bg-white/15 transition active:scale-95 disabled:opacity-40 cursor-pointer"
+              >
+                <span className="h-12 w-12 rounded-full bg-white flex items-center justify-center font-mono text-sm font-bold text-neutral-950">
+                  {countdown !== null ? countdown : ""}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!isCameraActive || isAnalyzing}
+                onClick={() => void captureAndCoach()}
+                className="min-h-[44px] flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-45 cursor-pointer"
+              >
+                {isAnalyzing ? "Coaching..." : "Snap & Coach"}
+              </button>
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* Inline Mode: Strictly 3-Button Bottom Dock */}
+      {!isFullScreen && (
+        <>
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
-              aria-label="Dismiss captured photo"
-              onClick={() => setCapturedShot(null)}
-              className="rounded-lg border border-neutral-700 px-2.5 py-1 text-xs text-neutral-400 transition hover:border-neutral-500 hover:text-neutral-100 cursor-pointer"
+              onClick={() => setPoseDrawerOpen((prev) => !prev)}
+              className={`min-h-[44px] rounded-xl border px-3 py-2.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                poseDrawerOpen || hasActiveGhost
+                  ? "border-cyan-400/50 bg-cyan-400/10 text-cyan-200"
+                  : "border-neutral-800 bg-neutral-900/70 text-neutral-200 hover:border-neutral-600"
+              }`}
             >
-              ×
+              Pose &amp; Inspo {poseDrawerOpen ? "▴" : "▾"}
+            </button>
+
+            <button
+              type="button"
+              disabled={!isCameraActive || isAnalyzing}
+              onClick={() => void captureAndCoach()}
+              className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2.5 text-xs sm:text-sm font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500 cursor-pointer"
+            >
+              {isAnalyzing ? (
+                <>
+                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-950 border-t-transparent" />
+                  Coaching...
+                </>
+              ) : (
+                "Snap & Coach"
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={!isCameraActive || countdown !== null}
+              onClick={handleCaptureClick}
+              className="min-h-[44px] rounded-xl border border-neutral-700 bg-neutral-900 px-3 py-2.5 text-xs sm:text-sm font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            >
+              {countdown !== null ? `${countdown}s...` : "Capture Shot"}
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void handleDownloadShot()}
-              className="min-h-[44px] flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
-            >
-              Download Photo
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleShareShot()}
-              className="min-h-[44px] flex-1 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/20 cursor-pointer"
-            >
-              Share Shot
-            </button>
-            <button
-              type="button"
-              disabled={isAnalyzing || !capturedShot.coachBase64}
-              onClick={() =>
-                void onAnalyzeFrame(
-                  capturedShot.coachBase64,
-                  "image/jpeg",
-                  capturedShot.poseName,
-                  capturedShot.inspoImage
-                )
-              }
-              className="min-h-[44px] w-full sm:w-auto sm:flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
-            >
-              Coach This Shot
-            </button>
-          </div>
+          {poseDrawerOpen && renderPoseDrawerContent()}
 
-          {shareToast && (
-            <p
-              role="status"
-              className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200"
-            >
-              {shareToast}
-            </p>
+          {/* Dismissible Post-Capture Bar */}
+          {capturedShot && (
+            <div className="rounded-2xl border border-cyan-400/30 bg-neutral-900/70 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={capturedShot.fullDataUrl}
+                    alt="Clean captured shot"
+                    className="h-10 w-14 shrink-0 rounded-lg border border-neutral-800 object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-cyan-300">
+                      Clean Shot Ready
+                    </p>
+                    <p className="font-mono text-[11px] text-neutral-400">
+                      {capturedShot.width} × {capturedShot.height}px
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMirrorSave((prev) => !prev)}
+                    className="rounded-lg border border-neutral-700 bg-neutral-950 px-2 py-1 text-[11px] text-neutral-300 hover:border-neutral-500 cursor-pointer"
+                  >
+                    Mirror Save: {mirrorSave ? "On" : "Off"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss captured photo"
+                    onClick={() => setCapturedShot(null)}
+                    className="rounded-lg border border-neutral-700 px-2.5 py-1 text-xs text-neutral-400 transition hover:border-neutral-500 hover:text-neutral-100 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadShot()}
+                  className="min-h-[44px] flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
+                >
+                  Download Photo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareShot()}
+                  className="min-h-[44px] flex-1 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/20 cursor-pointer"
+                >
+                  Share Shot
+                </button>
+                <button
+                  type="button"
+                  disabled={isAnalyzing || !capturedShot.coachBase64}
+                  onClick={() =>
+                    void onAnalyzeFrame(
+                      capturedShot.coachBase64,
+                      "image/jpeg",
+                      capturedShot.poseName,
+                      capturedShot.inspoImage,
+                      selfieMode
+                    )
+                  }
+                  className="min-h-[44px] w-full sm:w-auto sm:flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                >
+                  Coach This Shot
+                </button>
+              </div>
+
+              {shareToast && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200"
+                >
+                  {shareToast}
+                </p>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );

@@ -23,13 +23,19 @@ Rules you MUST follow:
 7. \`voice_cue\` MUST be a single punchy coaching line under 12 words that a photographer could call out aloud right before pressing the shutter.
 8. \`composition_score\` MUST be an integer from 1 to 10 (1 = major structural/lighting issues, 10 = publication-ready).
 9. When a target pose preset is provided, evaluate how closely the subject matches that pose silhouette and include 1 concrete physical micro-adjustment in \`pose_tip\` (and \`voice_cue\` if helpful) to lock it in.
-10. When TWO images are provided (first an Inspiration Reference photo, second the User's Current Shot), perform side-by-side reference matching: compare camera angle/focal distance, head tilt/gaze/shoulder/hand posture, and lighting direction/mood, and deliver one ultra-specific \`voice_cue\` telling the user how to move right now to match the inspiration shot.`;
+10. When TWO images are provided (first an Inspiration Reference photo, second the User's Current Shot), perform side-by-side reference matching: compare camera angle/focal distance, head tilt/gaze/shoulder/hand posture, and lighting direction/mood, and deliver one ultra-specific \`voice_cue\` telling the user how to move right now to match the inspiration shot.
+11. When Selfie Mode is active, tailor your coaching for front-camera selfies: check phone height (slightly above eye level), arm distance to avoid wide-angle close-up facial distortion, chin/jawline extension, and distracting background clutter behind the head.`;
 
 export function buildCoachUserPrompt(
   poseName?: string,
   hasInspoImage?: boolean,
-  previousVoiceCues?: string[]
+  previousVoiceCues?: string[],
+  isSelfieMode?: boolean
 ): string {
+  const selfieBlock = isSelfieMode
+    ? `\n\nSELFIE MODE ACTIVE: The user is shooting a front-camera selfie. Prioritize phone height (slightly above eye level), arm extension to avoid wide-angle lens distortion, chin/jawline angle, and background clutter check.`
+    : "";
+
   const antiRepeatBlock =
     previousVoiceCues && previousVoiceCues.length > 0
       ? `\n\nCRITICAL ANTI-REPETITION RULE: Inspect the specific pixels and changes in this new frame. You MUST NOT repeat or paraphrase any of these previously spoken cues:\n${previousVoiceCues
@@ -47,13 +53,13 @@ Compare Image 2 against Image 1 and respond using the required JSON schema:
 2. In \`pose_tip\`: compare head tilt, gaze direction, shoulder slope, and hand/body posture vs. the Inspiration Reference and give exact adjustments.
 3. In \`lighting_status\`: compare lighting direction, contrast, and mood differences vs. the Inspiration Reference and how to match it.
 4. In \`voice_cue\`: give ONE ultra-specific spoken cue (under 12 words) telling the user how to move right now to match the inspiration shot.
-5. In \`what_works\`: name one element of the user's current shot that already aligns well with the reference.${antiRepeatBlock}`;
+5. In \`what_works\`: name one element of the user's current shot that already aligns well with the reference.${selfieBlock}${antiRepeatBlock}`;
   }
 
   if (poseName && poseName.trim().length > 0) {
-    return `Analyze this photo and provide concrete, directional coaching following the required JSON schema. The user is actively trying to match the "${poseName.trim()}" pose guide silhouette—specifically assess how well they match that pose and give 1 concrete micro-adjustment to lock it in.${antiRepeatBlock}`;
+    return `Analyze this photo and provide concrete, directional coaching following the required JSON schema. The user is actively trying to match the "${poseName.trim()}" pose guide silhouette—specifically assess how well they match that pose and give 1 concrete micro-adjustment to lock it in.${selfieBlock}${antiRepeatBlock}`;
   }
-  return `Analyze this photo and provide concrete, directional coaching following the required JSON schema.${antiRepeatBlock}`;
+  return `Analyze this photo and provide concrete, directional coaching following the required JSON schema.${selfieBlock}${antiRepeatBlock}`;
 }
 
 export const AAKSHA_RESPONSE_SCHEMA: Schema = {

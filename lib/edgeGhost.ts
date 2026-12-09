@@ -34,13 +34,12 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 /**
- * Converts an uploaded inspiration photo into:
+ * Converts an image source (data URL or same-origin URL) into:
  * 1. A transparent PNG data URL with glowing cyan (#22d3ee) Sobel edge contours
  * 2. A compressed JPEG (max 640px, 0.7 quality) base64 string for Gemini reference matching
  */
-export async function processInspoPhoto(file: File): Promise<ProcessedInspo> {
-  const rawUrl = await readFileAsDataUrl(file);
-  const img = await loadImage(rawUrl);
+export async function generateEdgeGhost(src: string): Promise<ProcessedInspo> {
+  const img = await loadImage(src);
 
   // 1. Edge-Ghost PNG at max 480px width
   const edgeScale =
@@ -127,4 +126,9 @@ export async function processInspoPhoto(file: File): Promise<ProcessedInspo> {
     inspoPreviewUrl,
     inspoBase64,
   };
+}
+
+export async function processInspoPhoto(file: File): Promise<ProcessedInspo> {
+  const rawUrl = await readFileAsDataUrl(file);
+  return generateEdgeGhost(rawUrl);
 }

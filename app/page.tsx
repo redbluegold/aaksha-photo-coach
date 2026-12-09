@@ -28,6 +28,14 @@ interface CompressedImage {
   kb: number;
 }
 
+interface SessionAttempt {
+  id: number;
+  thumbnailUrl: string;
+  feedback: CoachingFeedback;
+  modelUsed: string | null;
+  poseName?: string;
+}
+
 async function compressImageSource(src: string): Promise<CompressedImage> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -134,6 +142,7 @@ function CoachingSkeleton() {
 export default function Home() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cueSeqRef = useRef(0);
+  const attemptSeqRef = useRef(0);
   const [studioMode, setStudioMode] = useState<"camera" | "upload">("camera");
   const [compressed, setCompressed] = useState<CompressedImage | null>(null);
   const [activeSampleId, setActiveSampleId] = useState<string | null>(null);
@@ -142,20 +151,28 @@ export default function Home() {
   const [feedback, setFeedback] = useState<CoachingFeedback | null>(null);
   const [latestCue, setLatestCue] = useState<LiveVoiceCue | null>(null);
   const [modelUsed, setModelUsed] = useState<string | null>(null);
+  const [sessionHistory, setSessionHistory] = useState<SessionAttempt[]>([]);
+  const [selectedAttemptId, setSelectedAttemptId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const analyzePayload = useCallback(
-    async (imageBase64: string, mimeType: string, poseName?: string) => {
+    async (
+      imageBase64: string,
+      mimeType: string,
+      poseName?: string,
+      inspoImage?: string
+    ) => {
       setIsAnalyzing(true);
       setError(null);
       setFeedback(null);
       setModelUsed(null);
+      setSelectedAttemptId(null);
 
       try {
         const res = await fetch("/api/coach", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ imageBase64, mimeType, poseName }),
+          body: JSON.stringify({ imageBase64, mimeType, poseName, inspoImage }),
         });
 
         const data = (await res.json()) as {
@@ -169,13 +186,26 @@ export default function Home() {
           throw new Error(data.error || "Unable to analyze photo.");
         }
 
+        const resolvedModel = data.model_used ?? data.modelUsed ?? null;
         setFeedback(data.feedback);
-        setModelUsed(data.model_used ?? data.modelUsed ?? null);
+        setModelUsed(resolvedModel);
+
         cueSeqRef.current += 1;
         setLatestCue({
           id: cueSeqRef.current,
           text: data.feedback.voice_cue,
         });
+
+        attemptSeqRef.current += 1;
+        const newAttempt: SessionAttempt = {
+          id: attemptSeqRef.current,
+          thumbnailUrl: `data:${mimeType};base64,${imageBase64}`,
+          feedback: data.feedback,
+          modelUsed: resolvedModel,
+          poseName,
+        };
+        setSessionHistory((prev) => [...prev, newAttempt].slice(-5));
+        setSelectedAttemptId(newAttempt.id);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Something went wrong.");
       } finally {
@@ -250,8 +280,21 @@ export default function Home() {
     }
   };
 
+  const inspectedAttempt =
+    sessionHistory.find((a) => a.id === selectedAttemptId) ?? null;
+
+  const firstScore = sessionHistory[0]?.feedback.composition_score;
+  const latestScore =
+    sessionHistory[sessionHistory.length - 1]?.feedback.composition_score;
+  const scoreDelta =
+    sessionHistory.length >= 2 &&
+    firstScore !== undefined &&
+    latestScore !== undefined
+      ? latestScore - firstScore
+      : null;
+
   return (
-    <div className="min-h-screen bg-neutral-950 text-neutral-100">
+    <div className="min-h-screen overflow-x-hidden bg-neutral-950 text-neutral-100">
       {/* Studio Top Bar */}
       <header className="border-b border-neutral-800/80 bg-neutral-950/90 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
@@ -287,7 +330,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            STUDIO V3 • IN-MEMORY ONLY
+            STUDIO V3.5 • IN-MEMORY ONLY
           </span>
         </div>
       </header>
@@ -513,6 +556,27 @@ export default function Home() {
                     )}
                   </div>
 
+                  {inspectedAttempt && (
+                    <div className="flex items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-2.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={inspectedAttempt.thumbnailUrl}
+                        alt="Coached attempt thumbnail"
+                        className="h-14 w-20 shrink-0 rounded-lg border border-neutral-800 object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-neutral-200">
+                          {inspectedAttempt.poseName
+                            ? `Pose: ${inspectedAttempt.poseName}`
+                            : "Free Frame"}
+                        </p>
+                        <p className="font-mono text-[11px] text-neutral-500">
+                          Shot #{inspectedAttempt.id} • In-memory preview
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Highlighted Voice Cue */}
                   <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-400/10 via-amber-400/5 to-transparent p-5">
                     <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
@@ -604,6 +668,83 @@ export default function Home() {
             </div>
           </section>
         </div>
+
+        {/* In-Memory Before/After Session Filmstrip */}
+        {sessionHistory.length > 0 && (
+          <section className="mt-8 rounded-2xl border border-neutral-800/90 bg-neutral-900/35 p-4 sm:p-5">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
+                  Session Progress
+                </h2>
+                <span className="font-mono text-[11px] text-neutral-500">
+                  Last {sessionHistory.length}/5 shots (in-memory)
+                </span>
+              </div>
+
+              {scoreDelta !== null && (
+                <span
+                  className={`inline-flex items-center rounded-full border px-3 py-1 font-mono text-xs font-semibold ${
+                    scoreDelta > 0
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      : scoreDelta < 0
+                      ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                      : "border-neutral-700 bg-neutral-800/70 text-neutral-300"
+                  }`}
+                >
+                  {scoreDelta > 0
+                    ? `+${scoreDelta} pt${scoreDelta === 1 ? "" : "s"} improvement`
+                    : scoreDelta < 0
+                    ? `${scoreDelta} pt${scoreDelta === -1 ? "" : "s"} vs first`
+                    : "0 pts steady"}
+                </span>
+              )}
+            </div>
+
+            <div className="flex gap-3 overflow-x-auto pb-1">
+              {sessionHistory.map((attempt, index) => {
+                const isSelected = attempt.id === selectedAttemptId;
+                return (
+                  <button
+                    key={attempt.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAttemptId(attempt.id);
+                      setFeedback(attempt.feedback);
+                      setModelUsed(attempt.modelUsed);
+                      setError(null);
+                    }}
+                    className={`w-36 shrink-0 overflow-hidden rounded-xl border text-left transition cursor-pointer ${
+                      isSelected
+                        ? "border-amber-400 ring-1 ring-amber-400/40 bg-neutral-900"
+                        : "border-neutral-800 bg-neutral-900/60 hover:border-neutral-600"
+                    }`}
+                  >
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-neutral-950">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={attempt.thumbnailUrl}
+                        alt={`Attempt ${index + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute right-1.5 top-1.5 rounded-md border border-neutral-700/80 bg-neutral-950/85 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-300">
+                        {attempt.feedback.composition_score}/10
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-2">
+                      <p className="truncate text-[11px] font-medium text-neutral-200">
+                        {attempt.poseName ?? "Free Frame"}
+                      </p>
+                      <p className="font-mono text-[10px] text-neutral-500">
+                        Attempt #{index + 1}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </main>
     </div>
   );

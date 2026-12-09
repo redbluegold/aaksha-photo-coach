@@ -42,24 +42,40 @@ async function analyzeWithModel(
   model: string,
   imageBase64: string,
   mimeType: string,
-  poseName?: string
+  poseName?: string,
+  inspoImageBase64?: string
 ): Promise<CoachingFeedback> {
+  const parts: Array<
+    | { inlineData: { data: string; mimeType: string } }
+    | { text: string }
+  > = [];
+
+  if (inspoImageBase64) {
+    parts.push({
+      inlineData: {
+        data: inspoImageBase64,
+        mimeType: "image/jpeg",
+      },
+    });
+  }
+
+  parts.push({
+    inlineData: {
+      data: imageBase64,
+      mimeType,
+    },
+  });
+
+  parts.push({
+    text: buildCoachUserPrompt(poseName, Boolean(inspoImageBase64)),
+  });
+
   const response = await ai.models.generateContent({
     model,
     contents: [
       {
         role: "user",
-        parts: [
-          {
-            inlineData: {
-              data: imageBase64,
-              mimeType,
-            },
-          },
-          {
-            text: buildCoachUserPrompt(poseName),
-          },
-        ],
+        parts,
       },
     ],
     config: {
@@ -101,16 +117,32 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { imageBase64, mimeType, poseName } = (body ?? {}) as {
+    const { imageBase64, mimeType, poseName, inspoImage } = (body ?? {}) as {
       imageBase64?: unknown;
       mimeType?: unknown;
       poseName?: unknown;
+      inspoImage?: unknown;
     };
 
     const resolvedPoseName =
       typeof poseName === "string" && poseName.trim().length > 0
         ? poseName.trim()
         : undefined;
+
+    const cleanInspoBase64 =
+      typeof inspoImage === "string" && inspoImage.trim().length > 0
+        ? inspoImage.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "").trim()
+        : undefined;
+
+    if (
+      cleanInspoBase64 &&
+      Buffer.byteLength(cleanInspoBase64, "base64") > MAX_IMAGE_BYTES
+    ) {
+      return NextResponse.json(
+        { error: "Inspiration image exceeds the 5MB limit." },
+        { status: 413 }
+      );
+    }
 
     if (typeof imageBase64 !== "string" || imageBase64.trim().length === 0) {
       return NextResponse.json(
@@ -163,7 +195,8 @@ export async function POST(request: NextRequest) {
           model,
           cleanBase64,
           resolvedMime,
-          resolvedPoseName
+          resolvedPoseName,
+          cleanInspoBase64
         );
         return NextResponse.json(
           { feedback, model_used: model },

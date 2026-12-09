@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { POSE_PRESETS, type PosePreset } from "@/lib/poses";
+import { processInspoPhoto, type ProcessedInspo } from "@/lib/edgeGhost";
 
 export type CameraFacingMode = "user" | "environment";
 export type GhostOpacity = 0.4 | 0.7 | 0;
@@ -17,7 +18,8 @@ interface CameraViewfinderProps {
   onAnalyzeFrame: (
     base64: string,
     mimeType: string,
-    poseName?: string
+    poseName?: string,
+    inspoImage?: string
   ) => Promise<void>;
   onSwitchToUpload: () => void;
 }
@@ -32,6 +34,7 @@ interface CapturedShot {
   width: number;
   height: number;
   poseName?: string;
+  inspoImage?: string;
 }
 
 function playShutterClick(): void {
@@ -103,6 +106,7 @@ export default function CameraViewfinder({
   const isAnalyzingRef = useRef(isAnalyzing);
   const lastSpokenCueIdRef = useRef<number | null>(null);
   const countdownIntervalRef = useRef<number | null>(null);
+  const inspoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -115,12 +119,16 @@ export default function CameraViewfinder({
   const [isFlashing, setIsFlashing] = useState(false);
   const [capturedShot, setCapturedShot] = useState<CapturedShot | null>(null);
   const [selectedPoseId, setSelectedPoseId] = useState<string | null>(null);
+  const [customInspo, setCustomInspo] = useState<ProcessedInspo | null>(null);
+  const [isProcessingInspo, setIsProcessingInspo] = useState(false);
+  const [pipCollapsed, setPipCollapsed] = useState(false);
   const [ghostOpacity, setGhostOpacity] = useState<GhostOpacity>(0.4);
   const [mirrorGhost, setMirrorGhost] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const activePose: PosePreset | null =
     POSE_PRESETS.find((p) => p.id === selectedPoseId) ?? null;
+  const hasActiveGhost = Boolean(activePose || customInspo);
 
   useEffect(() => {
     isAnalyzingRef.current = isAnalyzing;
@@ -296,8 +304,41 @@ export default function CameraViewfinder({
     const base64 = dataUrl.split(",")[1] ?? "";
     if (!base64) return;
 
-    await onAnalyzeFrame(base64, "image/jpeg", activePose?.name);
-  }, [isCameraActive, onAnalyzeFrame, activePose]);
+    await onAnalyzeFrame(
+      base64,
+      "image/jpeg",
+      customInspo ? "Custom Inspo" : activePose?.name,
+      customInspo?.inspoBase64
+    );
+  }, [isCameraActive, onAnalyzeFrame, activePose, customInspo]);
+
+  const handleInspoUpload = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith("image/")) {
+        setCameraError("Please select a valid image file for your inspiration.");
+        return;
+      }
+      setIsProcessingInspo(true);
+      setCameraError(null);
+      try {
+        const processed = await processInspoPhoto(file);
+        setCustomInspo(processed);
+        setSelectedPoseId(null);
+        setPipCollapsed(false);
+        setGhostOpacity((prev) => (prev === 0 ? 0.4 : prev));
+      } catch (err) {
+        setCameraError(
+          err instanceof Error ? err.message : "Could not process inspo image."
+        );
+      } finally {
+        setIsProcessingInspo(false);
+        if (inspoInputRef.current) {
+          inspoInputRef.current.value = "";
+        }
+      }
+    },
+    []
+  );
 
   const cycleGhostOpacity = () => {
     setGhostOpacity((prev) => (prev === 0.4 ? 0.7 : prev === 0.7 ? 0 : 0.4));
@@ -343,9 +384,10 @@ export default function CameraViewfinder({
       coachBase64,
       width: fullCanvas.width,
       height: fullCanvas.height,
-      poseName: activePose?.name,
+      poseName: customInspo ? "Custom Inspo" : activePose?.name,
+      inspoImage: customInspo?.inspoBase64,
     });
-  }, [activePose]);
+  }, [activePose, customInspo]);
 
   const handleCaptureClick = useCallback(() => {
     if (!isCameraActive || countdown !== null) return;
@@ -438,8 +480,8 @@ export default function CameraViewfinder({
           </div>
         )}
 
-        {/* Translucent Pose Ghost Silhouette Overlay */}
-        {isCameraActive && activePose && ghostOpacity > 0 && (
+        {/* Translucent Built-In Anatomical Wireframe Ghost Overlay */}
+        {isCameraActive && activePose && !customInspo && ghostOpacity > 0 && (
           <div
             aria-hidden="true"
             style={{ opacity: ghostOpacity }}
@@ -448,22 +490,103 @@ export default function CameraViewfinder({
             <svg
               viewBox="0 0 300 400"
               fill="none"
-              className={`h-full w-auto max-w-full drop-shadow-[0_0_8px_rgba(34,211,238,0.35)] ${
+              className={`h-full w-auto max-w-full drop-shadow-[0_0_6px_rgba(0,0,0,0.85)] ${
                 mirrorGhost ? "-scale-x-100" : ""
               }`}
             >
-              {activePose.paths.map((d, idx) => (
+              <defs>
+                <filter id="aaksha-ghost-glow" x="-20%" y="-20%" width="140%" height="140%">
+                  <feDropShadow dx="0" dy="0" stdDeviation="2.2" floodColor="#22d3ee" floodOpacity="0.65" />
+                </filter>
+              </defs>
+
+              {/* Subtle Rule-of-Thirds & Joint Crosshair Markers */}
+              {activePose.crosshairs.map((pt, idx) => (
+                <g key={`ch-${idx}`} stroke="#fbbf24" strokeOpacity="0.65" strokeWidth="1.2">
+                  <line x1={pt.x - 6} y1={pt.y} x2={pt.x + 6} y2={pt.y} />
+                  <line x1={pt.x} y1={pt.y - 6} x2={pt.x} y2={pt.y + 6} />
+                </g>
+              ))}
+
+              {/* Eye-Level, Shoulder Slope & Head Centerline Guides */}
+              {activePose.guidePaths.map((d, idx) => (
                 <path
-                  key={idx}
+                  key={`guide-${idx}`}
                   d={d}
-                  stroke="#22d3ee"
-                  strokeWidth="2.5"
+                  stroke="#fbbf24"
+                  strokeOpacity="0.75"
+                  strokeWidth="1.4"
                   strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeDasharray="6 5"
+                  strokeDasharray="4 4"
                 />
               ))}
+
+              {/* Primary Anatomical Wireframe */}
+              <g filter="url(#aaksha-ghost-glow)">
+                {activePose.wireframePaths.map((d, idx) => (
+                  <path
+                    key={`wf-${idx}`}
+                    d={d}
+                    stroke="#22d3ee"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray="6 4"
+                  />
+                ))}
+              </g>
             </svg>
+          </div>
+        )}
+
+        {/* Custom Inspo Edge-Ghost PNG Overlay */}
+        {isCameraActive && customInspo && ghostOpacity > 0 && (
+          <div
+            aria-hidden="true"
+            style={{ opacity: ghostOpacity }}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={customInspo.edgeGhostPngUrl}
+              alt=""
+              className={`h-full w-full object-contain drop-shadow-[0_0_6px_rgba(34,211,238,0.55)] ${
+                mirrorGhost ? "-scale-x-100" : ""
+              }`}
+            />
+          </div>
+        )}
+
+        {/* Collapsible Reference PiP Card (Top-Left) */}
+        {customInspo && (
+          <div className="absolute left-3 top-12 z-10 max-w-[120px] rounded-xl border border-cyan-400/40 bg-neutral-950/90 p-1.5 shadow-lg backdrop-blur-md">
+            <div className="flex items-center justify-between gap-1 px-1 pb-1">
+              <button
+                type="button"
+                onClick={() => setPipCollapsed((prev) => !prev)}
+                className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 hover:text-cyan-200 cursor-pointer"
+              >
+                {pipCollapsed ? "Inspo +" : "Inspo −"}
+              </button>
+              <button
+                type="button"
+                aria-label="Remove inspiration photo"
+                onClick={() => setCustomInspo(null)}
+                className="flex h-4 w-4 items-center justify-center rounded text-xs leading-none text-neutral-400 hover:bg-neutral-800 hover:text-white cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            {!pipCollapsed && (
+              <div className="overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={customInspo.inspoPreviewUrl}
+                  alt="Inspiration reference"
+                  className="aspect-[4/3] w-full object-cover"
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -667,7 +790,8 @@ export default function CameraViewfinder({
                   void onAnalyzeFrame(
                     capturedShot.coachBase64,
                     "image/jpeg",
-                    capturedShot.poseName
+                    capturedShot.poseName,
+                    capturedShot.inspoImage
                   )
                 }
                 className="flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
@@ -741,14 +865,24 @@ export default function CameraViewfinder({
 
       {/* Pose Inspo & Ghost Overlay Selector */}
       <div className="rounded-2xl border border-neutral-800/80 bg-neutral-900/40 p-3.5 space-y-3">
+        <input
+          ref={inspoInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void handleInspoUpload(file);
+          }}
+        />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
             Pose Guide
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              disabled={!activePose}
+              disabled={!hasActiveGhost}
               onClick={cycleGhostOpacity}
               className="rounded-lg border border-neutral-800 bg-neutral-900/80 px-2.5 py-1 text-[11px] font-medium text-cyan-300 transition hover:border-neutral-600 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
@@ -756,10 +890,10 @@ export default function CameraViewfinder({
             </button>
             <button
               type="button"
-              disabled={!activePose}
+              disabled={!hasActiveGhost}
               onClick={() => setMirrorGhost((prev) => !prev)}
               className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
-                mirrorGhost && activePose
+                mirrorGhost && hasActiveGhost
                   ? "border-cyan-400/40 bg-cyan-400/10 text-cyan-200"
                   : "border-neutral-800 bg-neutral-900/80 text-neutral-300 hover:border-neutral-600"
               }`}
@@ -772,22 +906,38 @@ export default function CameraViewfinder({
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
-            onClick={() => setSelectedPoseId(null)}
+            onClick={() => {
+              setSelectedPoseId(null);
+              setCustomInspo(null);
+            }}
             className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-              selectedPoseId === null
+              selectedPoseId === null && !customInspo
                 ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
                 : "border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
             }`}
           >
             Off
           </button>
+          <button
+            type="button"
+            disabled={isProcessingInspo}
+            onClick={() => inspoInputRef.current?.click()}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer disabled:opacity-50 ${
+              customInspo
+                ? "border-cyan-400/70 bg-cyan-400/20 text-cyan-100"
+                : "border-dashed border-cyan-400/40 bg-cyan-400/5 text-cyan-300 hover:border-cyan-400/70 hover:bg-cyan-400/10"
+            }`}
+          >
+            {isProcessingInspo ? "Extracting..." : "Upload Inspo"}
+          </button>
           {POSE_PRESETS.map((pose) => {
-            const isSelected = selectedPoseId === pose.id;
+            const isSelected = selectedPoseId === pose.id && !customInspo;
             return (
               <button
                 key={pose.id}
                 type="button"
                 onClick={() => {
+                  setCustomInspo(null);
                   setSelectedPoseId(pose.id);
                   if (ghostOpacity === 0) setGhostOpacity(0.4);
                 }}
@@ -803,11 +953,18 @@ export default function CameraViewfinder({
           })}
         </div>
 
-        {activePose && (
+        {customInspo ? (
           <p className="text-xs leading-relaxed text-neutral-400">
-            <span className="font-medium text-cyan-300">{activePose.category}:</span>{" "}
-            {activePose.tip}
+            <span className="font-medium text-cyan-300">Custom Inspo Active:</span>{" "}
+            Align with the cyan edge-ghost. Coaching will compare your angle, posture, and lighting directly against your reference photo.
           </p>
+        ) : (
+          activePose && (
+            <p className="text-xs leading-relaxed text-neutral-400">
+              <span className="font-medium text-cyan-300">{activePose.category}:</span>{" "}
+              {activePose.tip}
+            </p>
+          )
         )}
       </div>
     </div>

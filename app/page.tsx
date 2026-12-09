@@ -3,6 +3,7 @@
 import React, { useCallback, useRef, useState } from "react";
 import CameraViewfinder, { type LiveVoiceCue } from "@/components/CameraViewfinder";
 import FeedbackCard from "@/components/FeedbackCard";
+import LandingPage from "@/components/LandingPage";
 import PolishShotBar from "@/components/PolishShotBar";
 import type { CoachingFeedback } from "@/lib/prompts";
 import type { ShootMode } from "@/lib/subjectTracker";
@@ -119,6 +120,7 @@ export default function Home() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attemptSeqRef = useRef(0);
   const recentVoiceCuesRef = useRef<string[]>([]);
+  const [showStudio, setShowStudio] = useState(false);
   const [studioMode, setStudioMode] = useState<"camera" | "upload">("camera");
   const [compressed, setCompressed] = useState<CompressedImage | null>(null);
   const [activeSampleId, setActiveSampleId] = useState<string | null>(null);
@@ -290,12 +292,36 @@ export default function Home() {
       ? latestScore - firstScore
       : null;
 
+  if (!showStudio) {
+    return (
+      <LandingPage
+        onLaunchStudio={(tab) => {
+          if (tab) setStudioMode(tab);
+          setShowStudio(true);
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#0A0A0B] text-[#F4F4F5]">
       {/* Compact 48px Top Studio Header */}
       <header className="h-12 border-b border-white/10 bg-[#0A0A0B]">
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between px-4 sm:px-6">
-          <div className="flex h-full items-center gap-6">
+          <div className="flex h-full items-center gap-4 sm:gap-6">
+            <button
+              type="button"
+              onClick={() => {
+                setPrivacyOpen(false);
+                setShowStudio(false);
+                window.scrollTo(0, 0);
+              }}
+              className="rounded border border-white/10 bg-[#121214] px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-[#8E8E93] transition hover:border-white/25 hover:text-[#F4F4F5] cursor-pointer"
+            >
+              ← Overview
+            </button>
+
             <h1 className="text-xs font-semibold tracking-[0.2em] uppercase text-[#F4F4F5]">
               AAKSHA
             </h1>

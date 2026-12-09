@@ -26,6 +26,72 @@ const LIVE_MAX_WIDTH = 640;
 const LIVE_JPEG_QUALITY = 0.7;
 const AUTO_COACH_INTERVAL_MS = 12000;
 
+interface CapturedShot {
+  fullDataUrl: string;
+  coachBase64: string;
+  width: number;
+  height: number;
+  poseName?: string;
+}
+
+function playShutterClick(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    // Crisp mechanical noise burst
+    const bufferSize = Math.floor(ctx.sampleRate * 0.045);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(2200, now);
+    filter.Q.setValueAtTime(1.4, now);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.45, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.045);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+
+    // Subtle mechanical latch click
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(1100, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.03);
+    oscGain.gain.setValueAtTime(0.2, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.005, now + 0.03);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.035);
+
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 200);
+  } catch {
+    // Ignore audio errors if blocked by browser autoplay policy
+  }
+}
+
 export default function CameraViewfinder({
   isAnalyzing,
   latestCue,
@@ -36,6 +102,7 @@ export default function CameraViewfinder({
   const streamRef = useRef<MediaStream | null>(null);
   const isAnalyzingRef = useRef(isAnalyzing);
   const lastSpokenCueIdRef = useRef<number | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
 
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -43,6 +110,10 @@ export default function CameraViewfinder({
   const [showGrid, setShowGrid] = useState(true);
   const [autoCoach, setAutoCoach] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [timerEnabled, setTimerEnabled] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [isFlashing, setIsFlashing] = useState(false);
+  const [capturedShot, setCapturedShot] = useState<CapturedShot | null>(null);
   const [selectedPoseId, setSelectedPoseId] = useState<string | null>(null);
   const [ghostOpacity, setGhostOpacity] = useState<GhostOpacity>(0.4);
   const [mirrorGhost, setMirrorGhost] = useState(false);
@@ -65,11 +136,20 @@ export default function CameraViewfinder({
     }
   }, []);
 
+  const clearCountdown = useCallback(() => {
+    if (countdownIntervalRef.current !== null) {
+      window.clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    setCountdown(null);
+  }, []);
+
   const stopCamera = useCallback(() => {
+    clearCountdown();
     stopTracks();
     setIsCameraActive(false);
     setAutoCoach(false);
-  }, [stopTracks]);
+  }, [clearCountdown, stopTracks]);
 
   const startCamera = useCallback(
     async (targetFacing: CameraFacingMode) => {
@@ -146,12 +226,13 @@ export default function CameraViewfinder({
   // Release hardware tracks and cancel speech synthesis on unmount / tab switch
   useEffect(() => {
     return () => {
+      clearCountdown();
       stopTracks();
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
     };
-  }, [stopTracks]);
+  }, [clearCountdown, stopTracks]);
 
   // Speak new voice cues when voice coaching is enabled
   useEffect(() => {
@@ -225,6 +306,96 @@ export default function CameraViewfinder({
   const ghostLabel =
     ghostOpacity === 0.4 ? "40%" : ghostOpacity === 0.7 ? "70%" : "Off";
 
+  const executeCleanCapture = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) return;
+
+    // Trigger brief white flash + synthesized shutter click
+    setIsFlashing(true);
+    playShutterClick();
+    window.setTimeout(() => setIsFlashing(false), 180);
+
+    // Full-resolution clean frame (no grid or ghost SVG burned in)
+    const fullCanvas = document.createElement("canvas");
+    fullCanvas.width = video.videoWidth;
+    fullCanvas.height = video.videoHeight;
+    const fullCtx = fullCanvas.getContext("2d");
+    if (!fullCtx) return;
+    fullCtx.drawImage(video, 0, 0, fullCanvas.width, fullCanvas.height);
+    const fullDataUrl = fullCanvas.toDataURL("image/jpeg", 0.92);
+
+    // Compressed frame for /api/coach
+    const scale =
+      video.videoWidth > LIVE_MAX_WIDTH
+        ? LIVE_MAX_WIDTH / video.videoWidth
+        : 1;
+    const coachCanvas = document.createElement("canvas");
+    coachCanvas.width = Math.round(video.videoWidth * scale);
+    coachCanvas.height = Math.round(video.videoHeight * scale);
+    const coachCtx = coachCanvas.getContext("2d");
+    if (!coachCtx) return;
+    coachCtx.drawImage(video, 0, 0, coachCanvas.width, coachCanvas.height);
+    const coachBase64 =
+      coachCanvas.toDataURL("image/jpeg", LIVE_JPEG_QUALITY).split(",")[1] ?? "";
+
+    setCapturedShot({
+      fullDataUrl,
+      coachBase64,
+      width: fullCanvas.width,
+      height: fullCanvas.height,
+      poseName: activePose?.name,
+    });
+  }, [activePose]);
+
+  const handleCaptureClick = useCallback(() => {
+    if (!isCameraActive || countdown !== null) return;
+    if (!timerEnabled) {
+      executeCleanCapture();
+      return;
+    }
+
+    let remaining = 3;
+    setCountdown(remaining);
+    countdownIntervalRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearCountdown();
+        executeCleanCapture();
+      } else {
+        setCountdown(remaining);
+      }
+    }, 1000);
+  }, [isCameraActive, countdown, timerEnabled, executeCleanCapture, clearCountdown]);
+
+  const handleDownloadShot = useCallback(() => {
+    if (!capturedShot) return;
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `aaksha-shot-${Date.now()}.jpg`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          URL.revokeObjectURL(url);
+        },
+        "image/jpeg",
+        0.92
+      );
+    };
+    img.src = capturedShot.fullDataUrl;
+  }, [capturedShot]);
+
   // Auto-Coach (12s) interval
   useEffect(() => {
     if (!autoCoach || !isCameraActive) return;
@@ -294,6 +465,26 @@ export default function CameraViewfinder({
               ))}
             </svg>
           </div>
+        )}
+
+        {/* 3-Second Countdown Overlay */}
+        {countdown !== null && (
+          <div
+            aria-live="assertive"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center bg-neutral-950/35 backdrop-blur-[1px]"
+          >
+            <span className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-amber-400/80 bg-neutral-950/80 font-mono text-4xl font-bold text-amber-300 shadow-lg">
+              {countdown}
+            </span>
+          </div>
+        )}
+
+        {/* White Shutter Flash Animation */}
+        {isFlashing && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-white/85 transition-opacity duration-150"
+          />
         )}
 
         {/* Top Viewfinder Status Pills */}
@@ -385,14 +576,14 @@ export default function CameraViewfinder({
       </div>
 
       {/* Primary Camera Actions */}
-      <div className="flex gap-2.5">
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
           disabled={isStarting}
           onClick={() =>
             isCameraActive ? stopCamera() : void startCamera(facingMode)
           }
-          className={`flex-1 rounded-xl border px-4 py-2.5 text-sm font-semibold transition cursor-pointer disabled:opacity-50 ${
+          className={`min-w-[110px] flex-1 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition cursor-pointer disabled:opacity-50 ${
             isCameraActive
               ? "border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20"
               : "border-neutral-700 bg-neutral-900 text-neutral-100 hover:border-neutral-500 hover:bg-neutral-800"
@@ -407,9 +598,18 @@ export default function CameraViewfinder({
 
         <button
           type="button"
+          disabled={!isCameraActive || countdown !== null}
+          onClick={handleCaptureClick}
+          className="min-w-[120px] flex-1 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3.5 py-2.5 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+        >
+          {countdown !== null ? `Timer (${countdown}s)` : "Capture Shot"}
+        </button>
+
+        <button
+          type="button"
           disabled={!isCameraActive || isAnalyzing}
           onClick={() => void captureAndCoach()}
-          className="flex-[1.4] flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500 cursor-pointer"
+          className="min-w-[130px] flex-[1.2] flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-3.5 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500 cursor-pointer"
         >
           {isAnalyzing ? (
             <>
@@ -422,8 +622,65 @@ export default function CameraViewfinder({
         </button>
       </div>
 
+      {/* Clean Captured Shot Preview & Download */}
+      {capturedShot && (
+        <div className="rounded-2xl border border-cyan-400/30 bg-neutral-900/70 p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                Clean Shutter Capture
+              </p>
+              <p className="font-mono text-[11px] text-neutral-400">
+                {capturedShot.width} × {capturedShot.height}px • Grid &amp; Ghost Free
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCapturedShot(null)}
+              className="rounded-lg border border-neutral-700 px-2.5 py-1 text-[11px] text-neutral-400 transition hover:border-neutral-500 hover:text-neutral-100 cursor-pointer"
+            >
+              Discard
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="w-full overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 sm:w-28 sm:shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={capturedShot.fullDataUrl}
+                alt="Clean captured shot"
+                className="aspect-[4/3] w-full object-cover"
+              />
+            </div>
+            <div className="flex flex-1 flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadShot}
+                className="flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
+              >
+                Download Photo
+              </button>
+              <button
+                type="button"
+                disabled={isAnalyzing || !capturedShot.coachBase64}
+                onClick={() =>
+                  void onAnalyzeFrame(
+                    capturedShot.coachBase64,
+                    "image/jpeg",
+                    capturedShot.poseName
+                  )
+                }
+                className="flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+              >
+                Coach This Shot
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Studio Camera Controls */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         <button
           type="button"
           onClick={() => void handleFlipCamera()}
@@ -467,6 +724,18 @@ export default function CameraViewfinder({
           }`}
         >
           Voice: {voiceEnabled ? "On" : "Mute"}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTimerEnabled((prev) => !prev)}
+          className={`col-span-2 sm:col-span-1 rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer ${
+            timerEnabled
+              ? "border-cyan-400/40 bg-cyan-400/10 text-cyan-200"
+              : "border-neutral-800 bg-neutral-900/60 text-neutral-400 hover:border-neutral-600"
+          }`}
+        >
+          3s Timer: {timerEnabled ? "On" : "Off"}
         </button>
       </div>
 

@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { POSE_PRESETS, type PosePreset } from "@/lib/poses";
 
 export type CameraFacingMode = "user" | "environment";
+export type GhostOpacity = 0.4 | 0.7 | 0;
 
 export interface LiveVoiceCue {
   id: number;
@@ -12,7 +14,11 @@ export interface LiveVoiceCue {
 interface CameraViewfinderProps {
   isAnalyzing: boolean;
   latestCue: LiveVoiceCue | null;
-  onAnalyzeFrame: (base64: string, mimeType: string) => Promise<void>;
+  onAnalyzeFrame: (
+    base64: string,
+    mimeType: string,
+    poseName?: string
+  ) => Promise<void>;
   onSwitchToUpload: () => void;
 }
 
@@ -37,7 +43,13 @@ export default function CameraViewfinder({
   const [showGrid, setShowGrid] = useState(true);
   const [autoCoach, setAutoCoach] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [selectedPoseId, setSelectedPoseId] = useState<string | null>(null);
+  const [ghostOpacity, setGhostOpacity] = useState<GhostOpacity>(0.4);
+  const [mirrorGhost, setMirrorGhost] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+
+  const activePose: PosePreset | null =
+    POSE_PRESETS.find((p) => p.id === selectedPoseId) ?? null;
 
   useEffect(() => {
     isAnalyzingRef.current = isAnalyzing;
@@ -203,8 +215,15 @@ export default function CameraViewfinder({
     const base64 = dataUrl.split(",")[1] ?? "";
     if (!base64) return;
 
-    await onAnalyzeFrame(base64, "image/jpeg");
-  }, [isCameraActive, onAnalyzeFrame]);
+    await onAnalyzeFrame(base64, "image/jpeg", activePose?.name);
+  }, [isCameraActive, onAnalyzeFrame, activePose]);
+
+  const cycleGhostOpacity = () => {
+    setGhostOpacity((prev) => (prev === 0.4 ? 0.7 : prev === 0.7 ? 0 : 0.4));
+  };
+
+  const ghostLabel =
+    ghostOpacity === 0.4 ? "40%" : ghostOpacity === 0.7 ? "70%" : "Off";
 
   // Auto-Coach (12s) interval
   useEffect(() => {
@@ -245,6 +264,35 @@ export default function CameraViewfinder({
             <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/25" />
             <div className="absolute top-1/3 left-0 right-0 h-px bg-white/25" />
             <div className="absolute top-2/3 left-0 right-0 h-px bg-white/25" />
+          </div>
+        )}
+
+        {/* Translucent Pose Ghost Silhouette Overlay */}
+        {isCameraActive && activePose && ghostOpacity > 0 && (
+          <div
+            aria-hidden="true"
+            style={{ opacity: ghostOpacity }}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center p-3 transition-opacity duration-200"
+          >
+            <svg
+              viewBox="0 0 300 400"
+              fill="none"
+              className={`h-full w-auto max-w-full drop-shadow-[0_0_8px_rgba(34,211,238,0.35)] ${
+                mirrorGhost ? "-scale-x-100" : ""
+              }`}
+            >
+              {activePose.paths.map((d, idx) => (
+                <path
+                  key={idx}
+                  d={d}
+                  stroke="#22d3ee"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray="6 5"
+                />
+              ))}
+            </svg>
           </div>
         )}
 
@@ -420,6 +468,78 @@ export default function CameraViewfinder({
         >
           Voice: {voiceEnabled ? "On" : "Mute"}
         </button>
+      </div>
+
+      {/* Pose Inspo & Ghost Overlay Selector */}
+      <div className="rounded-2xl border border-neutral-800/80 bg-neutral-900/40 p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+            Pose Guide
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!activePose}
+              onClick={cycleGhostOpacity}
+              className="rounded-lg border border-neutral-800 bg-neutral-900/80 px-2.5 py-1 text-[11px] font-medium text-cyan-300 transition hover:border-neutral-600 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            >
+              Ghost: {ghostLabel}
+            </button>
+            <button
+              type="button"
+              disabled={!activePose}
+              onClick={() => setMirrorGhost((prev) => !prev)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+                mirrorGhost && activePose
+                  ? "border-cyan-400/40 bg-cyan-400/10 text-cyan-200"
+                  : "border-neutral-800 bg-neutral-900/80 text-neutral-300 hover:border-neutral-600"
+              }`}
+            >
+              Mirror {mirrorGhost ? "On" : "Off"}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedPoseId(null)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+              selectedPoseId === null
+                ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                : "border-neutral-800 bg-neutral-900/70 text-neutral-400 hover:border-neutral-600 hover:text-neutral-200"
+            }`}
+          >
+            Off
+          </button>
+          {POSE_PRESETS.map((pose) => {
+            const isSelected = selectedPoseId === pose.id;
+            return (
+              <button
+                key={pose.id}
+                type="button"
+                onClick={() => {
+                  setSelectedPoseId(pose.id);
+                  if (ghostOpacity === 0) setGhostOpacity(0.4);
+                }}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  isSelected
+                    ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-200"
+                    : "border-neutral-800 bg-neutral-900/70 text-neutral-300 hover:border-neutral-600 hover:text-white"
+                }`}
+              >
+                {pose.name}
+              </button>
+            );
+          })}
+        </div>
+
+        {activePose && (
+          <p className="text-xs leading-relaxed text-neutral-400">
+            <span className="font-medium text-cyan-300">{activePose.category}:</span>{" "}
+            {activePose.tip}
+          </p>
+        )}
       </div>
     </div>
   );

@@ -19,7 +19,15 @@ Rules you MUST follow:
 3. Keep the tone warm, confident, and practical—like a calm director on set.
 4. If the photo has no human subject (e.g., architecture, street scene, still life, landscape), adapt \`pose_tip\` to direct subject/foreground placement or viewer perspective (e.g., "Move 2 steps right so the leading curb lines enter from the bottom-left corner" or "Wait for a pedestrian to enter the sunlit gap on the left third").
 5. \`voice_cue\` MUST be a single punchy coaching line under 12 words that a photographer could call out aloud right before pressing the shutter.
-6. \`composition_score\` MUST be an integer from 1 to 10 (1 = major structural/lighting issues, 10 = publication-ready).`;
+6. \`composition_score\` MUST be an integer from 1 to 10 (1 = major structural/lighting issues, 10 = publication-ready).
+7. When a target pose preset is provided, evaluate how closely the subject matches that pose silhouette and include 1 concrete physical micro-adjustment in \`pose_tip\` (and \`voice_cue\` if helpful) to lock it in.`;
+
+export function buildCoachUserPrompt(poseName?: string): string {
+  if (poseName && poseName.trim().length > 0) {
+    return `Analyze this photo and provide concrete, directional coaching following the required JSON schema. The user is actively trying to match the "${poseName.trim()}" pose guide silhouette—specifically assess how well they match that pose and give 1 concrete micro-adjustment to lock it in.`;
+  }
+  return "Analyze this photo and provide concrete, directional coaching following the required JSON schema.";
+}
 
 export const AAKSHA_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,

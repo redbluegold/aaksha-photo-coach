@@ -145,7 +145,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
 
   const analyzePayload = useCallback(
-    async (imageBase64: string, mimeType: string) => {
+    async (imageBase64: string, mimeType: string, poseName?: string) => {
       setIsAnalyzing(true);
       setError(null);
       setFeedback(null);
@@ -155,7 +155,7 @@ export default function Home() {
         const res = await fetch("/api/coach", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ imageBase64, mimeType }),
+          body: JSON.stringify({ imageBase64, mimeType, poseName }),
         });
 
         const data = (await res.json()) as {
@@ -287,7 +287,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            STUDIO V2 • IN-MEMORY ONLY
+            STUDIO V3 • IN-MEMORY ONLY
           </span>
         </div>
       </header>

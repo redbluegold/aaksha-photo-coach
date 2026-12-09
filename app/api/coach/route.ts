@@ -3,6 +3,7 @@ import { GoogleGenAI } from "@google/genai";
 import {
   AAKSHA_RESPONSE_SCHEMA,
   AAKSHA_SYSTEM_PROMPT,
+  buildCoachUserPrompt,
   type CoachingFeedback,
 } from "@/lib/prompts";
 
@@ -40,7 +41,8 @@ async function analyzeWithModel(
   ai: GoogleGenAI,
   model: string,
   imageBase64: string,
-  mimeType: string
+  mimeType: string,
+  poseName?: string
 ): Promise<CoachingFeedback> {
   const response = await ai.models.generateContent({
     model,
@@ -55,7 +57,7 @@ async function analyzeWithModel(
             },
           },
           {
-            text: "Analyze this photo and provide concrete, directional coaching following the required JSON schema.",
+            text: buildCoachUserPrompt(poseName),
           },
         ],
       },
@@ -81,7 +83,7 @@ async function analyzeWithModel(
 
 export async function POST(request: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json(
         { error: "Server configuration error: GEMINI_API_KEY is not set." },
@@ -99,10 +101,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { imageBase64, mimeType } = (body ?? {}) as {
+    const { imageBase64, mimeType, poseName } = (body ?? {}) as {
       imageBase64?: unknown;
       mimeType?: unknown;
+      poseName?: unknown;
     };
+
+    const resolvedPoseName =
+      typeof poseName === "string" && poseName.trim().length > 0
+        ? poseName.trim()
+        : undefined;
 
     if (typeof imageBase64 !== "string" || imageBase64.trim().length === 0) {
       return NextResponse.json(
@@ -150,7 +158,13 @@ export async function POST(request: NextRequest) {
 
     for (const model of MODEL_FALLBACK_CHAIN) {
       try {
-        const feedback = await analyzeWithModel(ai, model, cleanBase64, resolvedMime);
+        const feedback = await analyzeWithModel(
+          ai,
+          model,
+          cleanBase64,
+          resolvedMime,
+          resolvedPoseName
+        );
         return NextResponse.json(
           { feedback, model_used: model },
           {

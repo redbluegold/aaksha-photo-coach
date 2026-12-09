@@ -141,8 +141,8 @@ function CoachingSkeleton() {
 
 export default function Home() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cueSeqRef = useRef(0);
   const attemptSeqRef = useRef(0);
+  const recentVoiceCuesRef = useRef<string[]>([]);
   const [studioMode, setStudioMode] = useState<"camera" | "upload">("camera");
   const [compressed, setCompressed] = useState<CompressedImage | null>(null);
   const [activeSampleId, setActiveSampleId] = useState<string | null>(null);
@@ -150,6 +150,7 @@ export default function Home() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [feedback, setFeedback] = useState<CoachingFeedback | null>(null);
   const [latestCue, setLatestCue] = useState<LiveVoiceCue | null>(null);
+  const [, setRecentVoiceCues] = useState<string[]>([]);
   const [modelUsed, setModelUsed] = useState<string | null>(null);
   const [sessionHistory, setSessionHistory] = useState<SessionAttempt[]>([]);
   const [selectedAttemptId, setSelectedAttemptId] = useState<number | null>(null);
@@ -174,7 +175,13 @@ export default function Home() {
         const res = await fetch("/api/coach", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ imageBase64, mimeType, poseName, inspoImage }),
+          body: JSON.stringify({
+            imageBase64,
+            mimeType,
+            poseName,
+            inspoImage,
+            previousVoiceCues: recentVoiceCuesRef.current,
+          }),
         });
 
         const data = (await res.json()) as {
@@ -192,10 +199,14 @@ export default function Home() {
         setFeedback(data.feedback);
         setModelUsed(resolvedModel);
 
-        cueSeqRef.current += 1;
+        const nextCue = data.feedback.voice_cue;
+        const updatedCues = [...recentVoiceCuesRef.current, nextCue].slice(-4);
+        recentVoiceCuesRef.current = updatedCues;
+        setRecentVoiceCues(updatedCues);
+
         setLatestCue({
-          id: cueSeqRef.current,
-          text: data.feedback.voice_cue,
+          coachId: Date.now(),
+          text: nextCue,
         });
 
         attemptSeqRef.current += 1;
@@ -332,7 +343,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            STUDIO V5 • IN-MEMORY ONLY
+            STUDIO V5.1 • IN-MEMORY ONLY
           </span>
         </div>
       </header>
@@ -548,94 +559,87 @@ export default function Home() {
               {isAnalyzing ? (
                 <CoachingSkeleton />
               ) : feedback ? (
-                <div className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <ScoreBadge score={feedback.composition_score} />
-                    {modelUsed && (
-                      <span className="font-mono text-[11px] text-neutral-500">
-                        Model: {modelUsed}
-                      </span>
-                    )}
-                  </div>
+                <div className="space-y-4">
+                  {/* Hero Voice Cue & Composition Score Banner */}
+                  <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-400/12 via-amber-400/5 to-neutral-950/60 p-4 sm:p-5 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <ScoreBadge score={feedback.composition_score} />
+                      <div className="flex items-center gap-2">
+                        {inspectedAttempt && (
+                          <span className="rounded-full border border-neutral-800 bg-neutral-950/80 px-2.5 py-0.5 font-mono text-[11px] text-neutral-300">
+                            {inspectedAttempt.poseName ?? "Free Frame"} • #
+                            {inspectedAttempt.id}
+                          </span>
+                        )}
+                        {modelUsed && (
+                          <span className="font-mono text-[11px] text-neutral-500">
+                            {modelUsed}
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-                  {inspectedAttempt && (
-                    <div className="flex items-center gap-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-2.5">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={inspectedAttempt.thumbnailUrl}
-                        alt="Coached attempt thumbnail"
-                        className="h-14 w-20 shrink-0 rounded-lg border border-neutral-800 object-cover"
-                      />
+                    <div className="flex items-start gap-3">
+                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/30 bg-amber-400/10 text-amber-300">
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          className="h-4 w-4"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z"
+                          />
+                        </svg>
+                      </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-medium text-neutral-200">
-                          {inspectedAttempt.poseName
-                            ? `Pose: ${inspectedAttempt.poseName}`
-                            : "Free Frame"}
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                          Voice Cue
                         </p>
-                        <p className="font-mono text-[11px] text-neutral-500">
-                          Shot #{inspectedAttempt.id} • In-memory preview
+                        <p className="mt-0.5 break-words text-base sm:text-lg font-medium leading-snug text-neutral-100">
+                          &ldquo;{feedback.voice_cue}&rdquo;
                         </p>
                       </div>
                     </div>
-                  )}
-
-                  {/* Highlighted Voice Cue */}
-                  <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-400/10 via-amber-400/5 to-transparent p-5">
-                    <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
-                      <svg
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.75"
-                        className="h-4 w-4"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z"
-                        />
-                      </svg>
-                      Voice Cue
-                    </div>
-                    <p className="text-lg font-medium leading-snug text-neutral-100">
-                      &ldquo;{feedback.voice_cue}&rdquo;
-                    </p>
                   </div>
 
-                  {/* Coaching Breakdown Grid */}
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {/* Clean 2x2 Bento Grid */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-4">
-                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-sky-300">
-                        Lighting Analysis
+                      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                        Lighting
                       </h3>
-                      <p className="text-sm leading-relaxed text-neutral-200">
+                      <p className="break-words text-sm leading-relaxed text-neutral-200">
                         {feedback.lighting_status}
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-4">
-                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
-                        Pose Recommendation
+                      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+                        Pose
                       </h3>
-                      <p className="text-sm leading-relaxed text-neutral-200">
+                      <p className="break-words text-sm leading-relaxed text-neutral-200">
                         {feedback.pose_tip}
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-4">
-                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
-                        Framing Fix
+                      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                        Framing
                       </h3>
-                      <p className="text-sm leading-relaxed text-neutral-200">
+                      <p className="break-words text-sm leading-relaxed text-neutral-200">
                         {feedback.framing_fix}
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
-                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                      <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
                         What Works
                       </h3>
-                      <p className="text-sm leading-relaxed text-neutral-200">
+                      <p className="break-words text-sm leading-relaxed text-neutral-200">
                         {feedback.what_works}
                       </p>
                     </div>

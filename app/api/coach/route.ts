@@ -43,7 +43,8 @@ async function analyzeWithModel(
   imageBase64: string,
   mimeType: string,
   poseName?: string,
-  inspoImageBase64?: string
+  inspoImageBase64?: string,
+  previousVoiceCues?: string[]
 ): Promise<CoachingFeedback> {
   const parts: Array<
     | { inlineData: { data: string; mimeType: string } }
@@ -67,7 +68,11 @@ async function analyzeWithModel(
   });
 
   parts.push({
-    text: buildCoachUserPrompt(poseName, Boolean(inspoImageBase64)),
+    text: buildCoachUserPrompt(
+      poseName,
+      Boolean(inspoImageBase64),
+      previousVoiceCues
+    ),
   });
 
   const response = await ai.models.generateContent({
@@ -79,6 +84,7 @@ async function analyzeWithModel(
       },
     ],
     config: {
+      temperature: 0.65,
       systemInstruction: AAKSHA_SYSTEM_PROMPT,
       responseMimeType: "application/json",
       responseSchema: AAKSHA_RESPONSE_SCHEMA,
@@ -117,12 +123,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { imageBase64, mimeType, poseName, inspoImage } = (body ?? {}) as {
+    const { imageBase64, mimeType, poseName, inspoImage, previousVoiceCues } = (
+      body ?? {}
+    ) as {
       imageBase64?: unknown;
       mimeType?: unknown;
       poseName?: unknown;
       inspoImage?: unknown;
+      previousVoiceCues?: unknown;
     };
+
+    const resolvedPreviousCues = Array.isArray(previousVoiceCues)
+      ? previousVoiceCues
+          .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+          .map((c) => c.trim())
+          .slice(-4)
+      : undefined;
 
     const resolvedPoseName =
       typeof poseName === "string" && poseName.trim().length > 0
@@ -196,7 +212,8 @@ export async function POST(request: NextRequest) {
           cleanBase64,
           resolvedMime,
           resolvedPoseName,
-          cleanInspoBase64
+          cleanInspoBase64,
+          resolvedPreviousCues
         );
         return NextResponse.json(
           { feedback, model_used: model },

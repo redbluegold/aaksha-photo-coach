@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useRef, useState } from "react";
+import CameraViewfinder, { type LiveVoiceCue } from "@/components/CameraViewfinder";
 import type { CoachingFeedback } from "@/lib/prompts";
 
 interface SamplePhoto {
@@ -132,49 +133,64 @@ function CoachingSkeleton() {
 
 export default function Home() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cueSeqRef = useRef(0);
+  const [studioMode, setStudioMode] = useState<"camera" | "upload">("camera");
   const [compressed, setCompressed] = useState<CompressedImage | null>(null);
   const [activeSampleId, setActiveSampleId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [feedback, setFeedback] = useState<CoachingFeedback | null>(null);
+  const [latestCue, setLatestCue] = useState<LiveVoiceCue | null>(null);
   const [modelUsed, setModelUsed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const runCoaching = useCallback(async (image: CompressedImage) => {
-    setIsAnalyzing(true);
-    setError(null);
-    setFeedback(null);
-    setModelUsed(null);
+  const analyzePayload = useCallback(
+    async (imageBase64: string, mimeType: string) => {
+      setIsAnalyzing(true);
+      setError(null);
+      setFeedback(null);
+      setModelUsed(null);
 
-    try {
-      const res = await fetch("/api/coach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          imageBase64: image.base64,
-          mimeType: image.mimeType,
-        }),
-      });
+      try {
+        const res = await fetch("/api/coach", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ imageBase64, mimeType }),
+        });
 
-      const data = (await res.json()) as {
-        feedback?: CoachingFeedback;
-        model_used?: string;
-        modelUsed?: string;
-        error?: string;
-      };
+        const data = (await res.json()) as {
+          feedback?: CoachingFeedback;
+          model_used?: string;
+          modelUsed?: string;
+          error?: string;
+        };
 
-      if (!res.ok || !data.feedback) {
-        throw new Error(data.error || "Unable to analyze photo.");
+        if (!res.ok || !data.feedback) {
+          throw new Error(data.error || "Unable to analyze photo.");
+        }
+
+        setFeedback(data.feedback);
+        setModelUsed(data.model_used ?? data.modelUsed ?? null);
+        cueSeqRef.current += 1;
+        setLatestCue({
+          id: cueSeqRef.current,
+          text: data.feedback.voice_cue,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Something went wrong.");
+      } finally {
+        setIsAnalyzing(false);
       }
+    },
+    []
+  );
 
-      setFeedback(data.feedback);
-      setModelUsed(data.model_used ?? data.modelUsed ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
-    } finally {
-      setIsAnalyzing(false);
-    }
-  }, []);
+  const runCoaching = useCallback(
+    async (image: CompressedImage) => {
+      await analyzePayload(image.base64, image.mimeType);
+    },
+    [analyzePayload]
+  );
 
   const handleFile = useCallback(async (file: File) => {
     if (!file.type.startsWith("image/")) {
@@ -271,7 +287,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            Studio V1 • In-Memory Only
+            STUDIO V2 • IN-MEMORY ONLY
           </span>
         </div>
       </header>
@@ -279,9 +295,57 @@ export default function Home() {
       {/* Main 2-Column Studio Workspace */}
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-          {/* Left Panel: Upload + Preview + Samples */}
+          {/* Left Panel: Mode Switcher + Live Camera or Upload + Samples */}
           <section className="space-y-5 lg:col-span-5">
             <div
+              role="tablist"
+              aria-label="Studio Input Mode"
+              className="grid grid-cols-2 gap-1.5 rounded-xl border border-neutral-800 bg-neutral-900/60 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioMode === "camera"}
+                onClick={() => {
+                  setError(null);
+                  setStudioMode("camera");
+                }}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                  studioMode === "camera"
+                    ? "bg-amber-400 text-neutral-950 shadow-sm"
+                    : "text-neutral-400 hover:text-neutral-100"
+                }`}
+              >
+                Live Camera
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioMode === "upload"}
+                onClick={() => {
+                  setError(null);
+                  setStudioMode("upload");
+                }}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                  studioMode === "upload"
+                    ? "bg-amber-400 text-neutral-950 shadow-sm"
+                    : "text-neutral-400 hover:text-neutral-100"
+                }`}
+              >
+                Upload Photo
+              </button>
+            </div>
+
+            {studioMode === "camera" ? (
+              <CameraViewfinder
+                isAnalyzing={isAnalyzing}
+                latestCue={latestCue}
+                onAnalyzeFrame={analyzePayload}
+                onSwitchToUpload={() => setStudioMode("upload")}
+              />
+            ) : (
+              <>
+                <div
               onDragOver={(e) => {
                 e.preventDefault();
                 setIsDragging(true);
@@ -420,6 +484,8 @@ export default function Home() {
                 })}
               </div>
             </div>
+              </>
+            )}
           </section>
 
           {/* Right Panel: Structured Coaching Cards */}

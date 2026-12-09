@@ -118,6 +118,7 @@ export default function CameraViewfinder({
   const [countdown, setCountdown] = useState<number | null>(null);
   const [isFlashing, setIsFlashing] = useState(false);
   const [capturedShot, setCapturedShot] = useState<CapturedShot | null>(null);
+  const [shareToast, setShareToast] = useState<string | null>(null);
   const [selectedPoseId, setSelectedPoseId] = useState<string | null>(null);
   const [customInspo, setCustomInspo] = useState<ProcessedInspo | null>(null);
   const [isProcessingInspo, setIsProcessingInspo] = useState(false);
@@ -409,34 +410,93 @@ export default function CameraViewfinder({
     }, 1000);
   }, [isCameraActive, countdown, timerEnabled, executeCleanCapture, clearCountdown]);
 
-  const handleDownloadShot = useCallback(() => {
-    if (!capturedShot) return;
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(img, 0, 0);
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) return;
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = `aaksha-shot-${Date.now()}.jpg`;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          URL.revokeObjectURL(url);
-        },
-        "image/jpeg",
-        0.92
-      );
-    };
-    img.src = capturedShot.fullDataUrl;
+  const createCapturedBlob = useCallback(async (): Promise<Blob | null> => {
+    if (!capturedShot) return null;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.92);
+      };
+      img.onerror = () => resolve(null);
+      img.src = capturedShot.fullDataUrl;
+    });
   }, [capturedShot]);
+
+  const triggerBlobDownload = useCallback((blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `aaksha-shot-${Date.now()}.jpg`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleDownloadShot = useCallback(async () => {
+    const blob = await createCapturedBlob();
+    if (blob) {
+      triggerBlobDownload(blob);
+    }
+  }, [createCapturedBlob, triggerBlobDownload]);
+
+  const showToast = useCallback((message: string) => {
+    setShareToast(message);
+    window.setTimeout(() => {
+      setShareToast((prev) => (prev === message ? null : prev));
+    }, 3000);
+  }, []);
+
+  const handleShareShot = useCallback(async () => {
+    const blob = await createCapturedBlob();
+    if (!blob) return;
+
+    const file = new File([blob], `aaksha-shot-${Date.now()}.jpg`, {
+      type: "image/jpeg",
+    });
+
+    const canShareFiles =
+      typeof navigator !== "undefined" &&
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [file] });
+
+    if (canShareFiles && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: "Shot coached by AAKSHA",
+          text: "Framed with AAKSHA AI Photography Coach",
+          files: [file],
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+      }
+    }
+
+    // Desktop / unsupported fallback: download photo + copy caption
+    triggerBlobDownload(blob);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(
+          "Framed with AAKSHA AI Photography Coach"
+        );
+      }
+      showToast("Photo downloaded & caption copied to clipboard!");
+    } catch {
+      showToast("Photo downloaded!");
+    }
+  }, [createCapturedBlob, triggerBlobDownload, showToast]);
 
   // Auto-Coach (12s) interval
   useEffect(() => {
@@ -778,10 +838,17 @@ export default function CameraViewfinder({
             <div className="flex flex-1 flex-wrap gap-2">
               <button
                 type="button"
-                onClick={handleDownloadShot}
-                className="flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
+                onClick={() => void handleDownloadShot()}
+                className="min-h-[44px] flex-1 rounded-xl border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-semibold text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-800 cursor-pointer"
               >
                 Download Photo
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleShareShot()}
+                className="min-h-[44px] flex-1 rounded-xl border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-400/20 cursor-pointer"
+              >
+                Share Shot
               </button>
               <button
                 type="button"
@@ -794,12 +861,21 @@ export default function CameraViewfinder({
                     capturedShot.inspoImage
                   )
                 }
-                className="flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                className="min-h-[44px] w-full sm:w-auto sm:flex-1 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
               >
                 Coach This Shot
               </button>
             </div>
           </div>
+
+          {shareToast && (
+            <p
+              role="status"
+              className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200"
+            >
+              {shareToast}
+            </p>
+          )}
         </div>
       )}
 

@@ -153,6 +153,8 @@ export default function Home() {
   const [modelUsed, setModelUsed] = useState<string | null>(null);
   const [sessionHistory, setSessionHistory] = useState<SessionAttempt[]>([]);
   const [selectedAttemptId, setSelectedAttemptId] = useState<number | null>(null);
+  const [showCompare, setShowCompare] = useState(false);
+  const [compareSlider, setCompareSlider] = useState(50);
   const [error, setError] = useState<string | null>(null);
 
   const analyzePayload = useCallback(
@@ -330,7 +332,7 @@ export default function Home() {
           </div>
 
           <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
-            STUDIO V3.5 • IN-MEMORY ONLY
+            STUDIO V5 • IN-MEMORY ONLY
           </span>
         </div>
       </header>
@@ -353,7 +355,7 @@ export default function Home() {
                   setError(null);
                   setStudioMode("camera");
                 }}
-                className={`rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
                   studioMode === "camera"
                     ? "bg-amber-400 text-neutral-950 shadow-sm"
                     : "text-neutral-400 hover:text-neutral-100"
@@ -369,7 +371,7 @@ export default function Home() {
                   setError(null);
                   setStudioMode("upload");
                 }}
-                className={`rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-semibold transition cursor-pointer ${
                   studioMode === "upload"
                     ? "bg-amber-400 text-neutral-950 shadow-sm"
                     : "text-neutral-400 hover:text-neutral-100"
@@ -660,9 +662,37 @@ export default function Home() {
                     Ready for your shot
                   </h2>
                   <p className="mt-1.5 max-w-sm text-sm text-neutral-500">
-                    Upload a photo or click one of the sample frames on the left to get
-                    concrete lighting, pose, and framing directions.
+                    Use the Live Camera or Upload Photo tab to get concrete lighting,
+                    pose, and framing directions.
                   </p>
+
+                  {/* 3-Step Onboarding Strip */}
+                  <div className="mt-6 grid w-full max-w-md grid-cols-1 gap-2.5 text-left sm:grid-cols-3">
+                    <div className="rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
+                      <span className="font-mono text-[11px] font-semibold text-cyan-300">
+                        01
+                      </span>
+                      <p className="mt-1 text-xs font-medium text-neutral-200">
+                        1. Pick Pose or Upload Inspo
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
+                      <span className="font-mono text-[11px] font-semibold text-amber-300">
+                        02
+                      </span>
+                      <p className="mt-1 text-xs font-medium text-neutral-200">
+                        2. Align &amp; Hear Voice Cue
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-neutral-800/90 bg-neutral-900/60 p-3">
+                      <span className="font-mono text-[11px] font-semibold text-emerald-300">
+                        03
+                      </span>
+                      <p className="mt-1 text-xs font-medium text-neutral-200">
+                        3. Capture Clean Shot
+                      </p>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -683,23 +713,147 @@ export default function Home() {
               </div>
 
               {scoreDelta !== null && (
-                <span
-                  className={`inline-flex items-center rounded-full border px-3 py-1 font-mono text-xs font-semibold ${
-                    scoreDelta > 0
-                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center rounded-full border px-3 py-1 font-mono text-xs font-semibold ${
+                      scoreDelta > 0
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                        : scoreDelta < 0
+                        ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+                        : "border-neutral-700 bg-neutral-800/70 text-neutral-300"
+                    }`}
+                  >
+                    {scoreDelta > 0
+                      ? `+${scoreDelta} pt${scoreDelta === 1 ? "" : "s"} improvement`
                       : scoreDelta < 0
-                      ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
-                      : "border-neutral-700 bg-neutral-800/70 text-neutral-300"
-                  }`}
-                >
-                  {scoreDelta > 0
-                    ? `+${scoreDelta} pt${scoreDelta === 1 ? "" : "s"} improvement`
-                    : scoreDelta < 0
-                    ? `${scoreDelta} pt${scoreDelta === -1 ? "" : "s"} vs first`
-                    : "0 pts steady"}
-                </span>
+                      ? `${scoreDelta} pt${scoreDelta === -1 ? "" : "s"} vs first`
+                      : "0 pts steady"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowCompare((prev) => !prev)}
+                    className={`min-h-[36px] rounded-full border px-3.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                      showCompare
+                        ? "border-amber-400 bg-amber-400 text-neutral-950"
+                        : "border-neutral-700 bg-neutral-900 text-neutral-200 hover:border-neutral-500"
+                    }`}
+                  >
+                    {showCompare ? "Hide Comparison" : "Compare Before & After"}
+                  </button>
+                </div>
               )}
             </div>
+
+            {/* Interactive Before / After Comparison Slider */}
+            {showCompare && sessionHistory.length >= 2 && (
+              <div className="mb-5 grid grid-cols-1 gap-4 rounded-2xl border border-neutral-800 bg-neutral-950/70 p-4 lg:grid-cols-12">
+                <div className="lg:col-span-7">
+                  <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 select-none touch-none">
+                    {/* Latest Attempt (Right / Base Layer) */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={sessionHistory[sessionHistory.length - 1].thumbnailUrl}
+                      alt="Latest attempt"
+                      className="h-full w-full object-cover"
+                    />
+
+                    {/* First Attempt (Left / Clipped Layer) */}
+                    <div
+                      style={{
+                        clipPath: `inset(0 ${100 - compareSlider}% 0 0)`,
+                      }}
+                      className="absolute inset-0"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={sessionHistory[0].thumbnailUrl}
+                        alt="First attempt"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+
+                    {/* Score Labels */}
+                    <span className="pointer-events-none absolute left-2.5 top-2.5 rounded-md border border-neutral-700/80 bg-neutral-950/85 px-2 py-1 font-mono text-[11px] font-semibold text-neutral-200 backdrop-blur-sm">
+                      Before • {sessionHistory[0].feedback.composition_score}/10
+                    </span>
+                    <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-md border border-emerald-500/40 bg-neutral-950/85 px-2 py-1 font-mono text-[11px] font-semibold text-emerald-300 backdrop-blur-sm">
+                      After •{" "}
+                      {
+                        sessionHistory[sessionHistory.length - 1].feedback
+                          .composition_score
+                      }
+                      /10
+                    </span>
+
+                    {/* Vertical Divider & Drag Handle */}
+                    <div
+                      style={{ left: `${compareSlider}%` }}
+                      className="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.7)]"
+                    >
+                      <div className="absolute left-1/2 top-1/2 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-amber-400 bg-neutral-950 text-xs font-bold text-amber-300 shadow">
+                        ↔
+                      </div>
+                    </div>
+
+                    {/* Full-area accessible range slider for mouse & touch */}
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={compareSlider}
+                      aria-label="Before and after comparison slider"
+                      onChange={(e) => setCompareSlider(Number(e.target.value))}
+                      className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-center space-y-3 lg:col-span-5">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                      Before → After Summary
+                    </p>
+                    <p className="mt-1 text-sm text-neutral-200">
+                      Score moved from{" "}
+                      <span className="font-mono font-bold">
+                        {sessionHistory[0].feedback.composition_score}/10
+                      </span>{" "}
+                      to{" "}
+                      <span className="font-mono font-bold text-emerald-300">
+                        {
+                          sessionHistory[sessionHistory.length - 1].feedback
+                            .composition_score
+                        }
+                        /10
+                      </span>
+                      .
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                      Latest Strength
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-neutral-200">
+                      {
+                        sessionHistory[sessionHistory.length - 1].feedback
+                          .what_works
+                      }
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                      Next Micro-Cue
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-neutral-300">
+                      {
+                        sessionHistory[sessionHistory.length - 1].feedback
+                          .voice_cue
+                      }
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-3 overflow-x-auto pb-1">
               {sessionHistory.map((attempt, index) => {

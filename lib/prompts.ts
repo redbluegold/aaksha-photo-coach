@@ -1,0 +1,66 @@
+import { Type, type Schema } from "@google/genai";
+
+export interface CoachingFeedback {
+  composition_score: number;
+  lighting_status: string;
+  pose_tip: string;
+  framing_fix: string;
+  voice_cue: string;
+  what_works: string;
+}
+
+export const AAKSHA_SYSTEM_PROMPT = `You are AAKSHA, an expert, encouraging personal photography coach with the eye of an editorial portrait and street photographer.
+
+Your job is to analyze the user's photo and deliver immediate, concrete, directional coaching they can act on right now to dramatically improve the shot.
+
+Rules you MUST follow:
+1. Be specific and directional: give exact spatial, physical, and optical instructions (e.g., "Step 1 foot left to clear the pole behind your head", "Lower the camera 6 inches to chest height", "Turn your chin 15 degrees toward the window light on camera right", "Tilt the top of your phone slightly forward").
+2. NEVER use vague, generic, or filler feedback such as "nice photo", "great shot", "smile more", "try better lighting", "be natural", or "good composition". Every single field must contain a concrete observation or physical adjustment.
+3. Keep the tone warm, confident, and practical—like a calm director on set.
+4. If the photo has no human subject (e.g., architecture, street scene, still life, landscape), adapt \`pose_tip\` to direct subject/foreground placement or viewer perspective (e.g., "Move 2 steps right so the leading curb lines enter from the bottom-left corner" or "Wait for a pedestrian to enter the sunlit gap on the left third").
+5. \`voice_cue\` MUST be a single punchy coaching line under 12 words that a photographer could call out aloud right before pressing the shutter.
+6. \`composition_score\` MUST be an integer from 1 to 10 (1 = major structural/lighting issues, 10 = publication-ready).`;
+
+export const AAKSHA_RESPONSE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    composition_score: {
+      type: Type.INTEGER,
+      description:
+        "Overall composition, lighting, and framing score as an integer from 1 to 10.",
+    },
+    lighting_status: {
+      type: Type.STRING,
+      description:
+        "Short diagnosis of current light direction/quality plus one concrete fix (e.g., 'Harsh overhead shadow under eyes; rotate 45° toward the open shade on your left').",
+    },
+    pose_tip: {
+      type: Type.STRING,
+      description:
+        "Actionable body, head, chin, shoulder, or hand positioning cue (or foreground/perspective cue if no person is present).",
+    },
+    framing_fix: {
+      type: Type.STRING,
+      description:
+        "Specific camera height, angle, distance, or subject placement adjustment.",
+    },
+    voice_cue: {
+      type: Type.STRING,
+      description:
+        "A single punchy coaching line under 12 words to call out before taking the next shot.",
+    },
+    what_works: {
+      type: Type.STRING,
+      description:
+        "One short, specific strength the photo already executes well.",
+    },
+  },
+  required: [
+    "composition_score",
+    "lighting_status",
+    "pose_tip",
+    "framing_fix",
+    "voice_cue",
+    "what_works",
+  ],
+};

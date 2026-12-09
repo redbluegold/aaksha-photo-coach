@@ -1,0 +1,544 @@
+"use client";
+
+import React, { useCallback, useRef, useState } from "react";
+import type { CoachingFeedback } from "@/lib/prompts";
+
+interface SamplePhoto {
+  id: string;
+  label: string;
+  src: string;
+}
+
+const SAMPLE_PHOTOS: SamplePhoto[] = [
+  { id: "portrait", label: "Window Portrait", src: "/samples/portrait.jpg" },
+  { id: "street", label: "City Street", src: "/samples/street.jpg" },
+  { id: "indoor", label: "Indoor Candid", src: "/samples/indoor.jpg" },
+];
+
+const MAX_WIDTH = 800;
+const JPEG_QUALITY = 0.75;
+
+interface CompressedImage {
+  dataUrl: string;
+  base64: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  kb: number;
+}
+
+async function compressImageSource(src: string): Promise<CompressedImage> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = img.naturalWidth > MAX_WIDTH ? MAX_WIDTH / img.naturalWidth : 1;
+      const targetWidth = Math.round(img.naturalWidth * scale);
+      const targetHeight = Math.round(img.naturalHeight * scale);
+
+      const canvas = document.createElement("canvas");
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        reject(new Error("Could not initialize canvas context for compression."));
+        return;
+      }
+
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+      const mimeType = "image/jpeg";
+      const dataUrl = canvas.toDataURL(mimeType, JPEG_QUALITY);
+      const base64 = dataUrl.split(",")[1] ?? "";
+      const kb = Math.round((base64.length * 3) / 4 / 1024);
+
+      resolve({
+        dataUrl,
+        base64,
+        mimeType,
+        width: targetWidth,
+        height: targetHeight,
+        kb,
+      });
+    };
+    img.onerror = () => reject(new Error("Failed to load image for compression."));
+    img.src = src;
+  });
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Failed to read file."));
+      }
+    };
+    reader.onerror = () => reject(new Error("Error reading uploaded file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function ScoreBadge({ score }: { score: number }) {
+  const tierColor =
+    score >= 8
+      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+      : score >= 5
+      ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
+      : "border-rose-500/40 bg-rose-500/10 text-rose-300";
+
+  return (
+    <div
+      className={`inline-flex items-center gap-2.5 rounded-full border px-4 py-1.5 text-sm font-medium ${tierColor}`}
+    >
+      <span className="text-xs uppercase tracking-wider opacity-80">
+        Composition Score
+      </span>
+      <span className="font-mono text-base font-bold">
+        {score}
+        <span className="text-xs font-normal opacity-70">/10</span>
+      </span>
+    </div>
+  );
+}
+
+function CoachingSkeleton() {
+  return (
+    <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Analyzing photo">
+      <div className="flex items-center justify-between">
+        <div className="h-8 w-44 rounded-full bg-neutral-800" />
+        <div className="h-5 w-28 rounded bg-neutral-800/80" />
+      </div>
+      <div className="rounded-2xl border border-amber-400/20 bg-amber-400/5 p-5">
+        <div className="h-3 w-24 rounded bg-amber-400/20 mb-3" />
+        <div className="h-6 w-4/5 rounded bg-amber-400/15" />
+      </div>
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        {[1, 2, 3, 4].map((item) => (
+          <div
+            key={item}
+            className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-4 space-y-2.5"
+          >
+            <div className="h-3.5 w-28 rounded bg-neutral-800" />
+            <div className="h-4 w-full rounded bg-neutral-800/80" />
+            <div className="h-4 w-3/4 rounded bg-neutral-800/60" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Home() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [compressed, setCompressed] = useState<CompressedImage | null>(null);
+  const [activeSampleId, setActiveSampleId] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [feedback, setFeedback] = useState<CoachingFeedback | null>(null);
+  const [modelUsed, setModelUsed] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const runCoaching = useCallback(async (image: CompressedImage) => {
+    setIsAnalyzing(true);
+    setError(null);
+    setFeedback(null);
+    setModelUsed(null);
+
+    try {
+      const res = await fetch("/api/coach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: image.base64,
+          mimeType: image.mimeType,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        feedback?: CoachingFeedback;
+        model_used?: string;
+        modelUsed?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data.feedback) {
+        throw new Error(data.error || "Unable to analyze photo.");
+      }
+
+      setFeedback(data.feedback);
+      setModelUsed(data.model_used ?? data.modelUsed ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }, []);
+
+  const handleFile = useCallback(async (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      setError("Please select a valid image file (JPEG, PNG, or WebP).");
+      return;
+    }
+    setError(null);
+    setActiveSampleId(null);
+    setFeedback(null);
+    setModelUsed(null);
+
+    try {
+      const rawUrl = await readFileAsDataUrl(file);
+      const result = await compressImageSource(rawUrl);
+      setCompressed(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not process image.");
+    }
+  }, []);
+
+  const handleSampleClick = useCallback(
+    async (sample: SamplePhoto) => {
+      setError(null);
+      setActiveSampleId(sample.id);
+
+      try {
+        const result = await compressImageSource(sample.src);
+        setCompressed(result);
+        await runCoaching(result);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load sample photo.");
+      }
+    },
+    [runCoaching]
+  );
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setIsDragging(false);
+      const file = e.dataTransfer.files?.[0];
+      if (file) {
+        void handleFile(file);
+      }
+    },
+    [handleFile]
+  );
+
+  const handleReset = () => {
+    setCompressed(null);
+    setActiveSampleId(null);
+    setFeedback(null);
+    setModelUsed(null);
+    setError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-neutral-950 text-neutral-100">
+      {/* Studio Top Bar */}
+      <header className="border-b border-neutral-800/80 bg-neutral-950/90 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900 text-amber-400">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                className="h-5 w-5"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.774 48.774 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z"
+                />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z"
+                />
+              </svg>
+            </div>
+            <div>
+              <h1 className="text-base font-semibold tracking-tight text-neutral-100">
+                AAKSHA
+              </h1>
+              <p className="text-xs text-neutral-400">
+                AI Personal Photography Coach
+              </p>
+            </div>
+          </div>
+
+          <span className="hidden rounded-full border border-neutral-800 bg-neutral-900 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-neutral-400 sm:inline-block">
+            Studio V1 • In-Memory Only
+          </span>
+        </div>
+      </header>
+
+      {/* Main 2-Column Studio Workspace */}
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          {/* Left Panel: Upload + Preview + Samples */}
+          <section className="space-y-5 lg:col-span-5">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`relative rounded-2xl border transition-colors ${
+                isDragging
+                  ? "border-amber-400 bg-amber-400/5"
+                  : "border-neutral-800 bg-neutral-900/50"
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleFile(file);
+                }}
+              />
+
+              {compressed ? (
+                <div className="p-4 space-y-3">
+                  <div className="relative overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={compressed.dataUrl}
+                      alt="Selected photo preview"
+                      className="max-h-[360px] w-full object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleReset}
+                      className="absolute right-2.5 top-2.5 rounded-lg border border-neutral-700/80 bg-neutral-950/80 px-2.5 py-1 text-xs font-medium text-neutral-300 backdrop-blur-sm transition hover:border-neutral-500 hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-neutral-400 font-mono">
+                    <span>
+                      {compressed.width} × {compressed.height}px
+                    </span>
+                    <span>Compressed JPEG • ~{compressed.kb} KB</span>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex w-full flex-col items-center justify-center px-6 py-16 text-center transition hover:bg-neutral-900/80 rounded-2xl cursor-pointer"
+                >
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-neutral-800 bg-neutral-900 text-neutral-300">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      className="h-6 w-6"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5"
+                      />
+                    </svg>
+                  </div>
+                  <p className="text-sm font-medium text-neutral-200">
+                    Drop a photo here, or click to browse
+                  </p>
+                  <p className="mt-1.5 text-xs text-neutral-500">
+                    Auto-resized to max 800px JPEG before coaching • Zero storage
+                  </p>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!compressed || isAnalyzing}
+              onClick={() => compressed && void runCoaching(compressed)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-semibold text-neutral-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500 cursor-pointer"
+            >
+              {isAnalyzing ? (
+                <>
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-950 border-t-transparent" />
+                  Analyzing Frame...
+                </>
+              ) : (
+                "Coach My Photo"
+              )}
+            </button>
+
+            {/* Try a Sample Photo Strip */}
+            <div className="rounded-2xl border border-neutral-800/80 bg-neutral-900/40 p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+                  Try a Sample Photo
+                </h2>
+                <span className="text-[11px] text-neutral-500">
+                  Instant local test
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                {SAMPLE_PHOTOS.map((sample) => {
+                  const isActive = activeSampleId === sample.id;
+                  return (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      disabled={isAnalyzing}
+                      onClick={() => void handleSampleClick(sample)}
+                      className={`group overflow-hidden rounded-xl border text-left transition cursor-pointer disabled:opacity-50 ${
+                        isActive
+                          ? "border-amber-400 ring-1 ring-amber-400/50"
+                          : "border-neutral-800 hover:border-neutral-600"
+                      }`}
+                    >
+                      <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-950">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={sample.src}
+                          alt={sample.label}
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      </div>
+                      <div className="bg-neutral-900/90 px-2 py-1.5">
+                        <p className="truncate text-[11px] font-medium text-neutral-300">
+                          {sample.label}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Right Panel: Structured Coaching Cards */}
+          <section className="lg:col-span-7">
+            <div className="h-full rounded-2xl border border-neutral-800/90 bg-neutral-900/30 p-5 sm:p-6">
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+                >
+                  <span className="font-semibold">Coaching Error:</span> {error}
+                </div>
+              )}
+
+              {isAnalyzing ? (
+                <CoachingSkeleton />
+              ) : feedback ? (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <ScoreBadge score={feedback.composition_score} />
+                    {modelUsed && (
+                      <span className="font-mono text-[11px] text-neutral-500">
+                        Model: {modelUsed}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Highlighted Voice Cue */}
+                  <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-400/10 via-amber-400/5 to-transparent p-5">
+                    <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        className="h-4 w-4"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z"
+                        />
+                      </svg>
+                      Voice Cue
+                    </div>
+                    <p className="text-lg font-medium leading-snug text-neutral-100">
+                      &ldquo;{feedback.voice_cue}&rdquo;
+                    </p>
+                  </div>
+
+                  {/* Coaching Breakdown Grid */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-4">
+                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-sky-300">
+                        Lighting Analysis
+                      </h3>
+                      <p className="text-sm leading-relaxed text-neutral-200">
+                        {feedback.lighting_status}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-4">
+                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
+                        Pose Recommendation
+                      </h3>
+                      <p className="text-sm leading-relaxed text-neutral-200">
+                        {feedback.pose_tip}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-neutral-800 bg-neutral-900/70 p-4">
+                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                        Framing Fix
+                      </h3>
+                      <p className="text-sm leading-relaxed text-neutral-200">
+                        {feedback.framing_fix}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+                      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                        What Works
+                      </h3>
+                      <p className="text-sm leading-relaxed text-neutral-200">
+                        {feedback.what_works}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex h-full min-h-[380px] flex-col items-center justify-center text-center px-4">
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-neutral-800 bg-neutral-900 text-neutral-400">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      className="h-6 w-6"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M7.5 3.75H6A2.25 2.25 0 0 0 3.75 6v1.5M16.5 3.75H18A2.25 2.25 0 0 1 20.25 6v1.5m0 9V18A2.25 2.25 0 0 1 18 20.25h-1.5m-9 0H6A2.25 2.25 0 0 1 3.75 18v-1.5M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
+                      />
+                    </svg>
+                  </div>
+                  <h2 className="text-base font-medium text-neutral-200">
+                    Ready for your shot
+                  </h2>
+                  <p className="mt-1.5 max-w-sm text-sm text-neutral-500">
+                    Upload a photo or click one of the sample frames on the left to get
+                    concrete lighting, pose, and framing directions.
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}

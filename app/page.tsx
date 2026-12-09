@@ -132,6 +132,7 @@ export default function Home() {
   const [selectedAttemptId, setSelectedAttemptId] = useState<number | null>(null);
   const [showCompare, setShowCompare] = useState(false);
   const [compareSlider, setCompareSlider] = useState(50);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const analyzePayload = useCallback(
@@ -339,9 +340,75 @@ export default function Home() {
             </nav>
           </div>
 
-          <span className="font-mono text-[11px] uppercase tracking-wider text-[#8E8E93]">
-            IN-MEMORY • LOCAL
-          </span>
+          <div className="relative">
+            <button
+              type="button"
+              aria-expanded={privacyOpen}
+              onClick={() => setPrivacyOpen((prev) => !prev)}
+              className="rounded border border-white/10 bg-[#121214] px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[#8E8E93] transition hover:border-[#F59E0B]/60 hover:text-[#F4F4F5] cursor-pointer"
+            >
+              IN-MEMORY • LOCAL
+            </button>
+
+            {privacyOpen && (
+              <div
+                role="dialog"
+                aria-label="Privacy Shield"
+                className="absolute right-0 top-10 z-40 w-80 rounded-lg border border-white/15 bg-[#121214] p-3.5 shadow-xl space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#F59E0B]">
+                    Zero-Storage Privacy Shield
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Close privacy popover"
+                    onClick={() => setPrivacyOpen(false)}
+                    className="text-xs text-[#8E8E93] hover:text-[#F4F4F5] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <ul className="space-y-1.5 text-xs leading-relaxed text-[#8E8E93]">
+                  <li>
+                    <span className="text-[#F4F4F5] font-medium">
+                      In-Memory Only:
+                    </span>{" "}
+                    Frames are analyzed ephemerally with zero database, disk, or
+                    cloud storage.
+                  </li>
+                  <li>
+                    <span className="text-[#F4F4F5] font-medium">
+                      Hardware Teardown:
+                    </span>{" "}
+                    Stopping or switching tabs executes{" "}
+                    <code className="font-mono text-[11px] text-[#F4F4F5]">
+                      stream.getTracks().forEach(t =&gt; t.stop())
+                    </code>
+                    .
+                  </li>
+                </ul>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioMode("upload");
+                    if (
+                      typeof window !== "undefined" &&
+                      "speechSynthesis" in window
+                    ) {
+                      window.speechSynthesis.cancel();
+                    }
+                    setPrivacyOpen(false);
+                  }}
+                  className="w-full rounded border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-rose-200 transition hover:bg-rose-500/20 cursor-pointer"
+                >
+                  Disable Camera &amp; Mute Voice
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -478,6 +545,12 @@ export default function Home() {
                 </div>
               </div>
             )}
+
+            <p className="mt-3 font-mono text-[11px] leading-relaxed text-[#8E8E93]">
+              Zero-Storage Privacy: Camera frames are processed strictly
+              in-memory via Gemini Vision and never saved to any database or
+              server. Toggling camera off immediately releases hardware tracks.
+            </p>
           </section>
 
           {/* Right Column (~42%): Swiss Editorial Critique Sheet */}
